@@ -118,7 +118,7 @@ export function BoardPage({
           <button
             type="button"
             onClick={openNew}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             {t.addAnnouncementBtn}
@@ -147,7 +147,7 @@ export function BoardPage({
                   key={rd.id}
                   className={`rounded-xl border p-3.5 space-y-1 ${
                     days <= 14
-                      ? 'bg-[#FDF2F2] border-[#C81018]/35'
+                      ? 'bg-[#FDF2F2] border-[#E3010B]/35'
                       : 'bg-[#F8F9FA] border-[#E2E5E9]'
                   }`}
                 >
@@ -155,7 +155,7 @@ export function BoardPage({
                     <span className="text-[#525B68]" dir="ltr">
                       {formatDateDisplay(rd.date, lang)}
                     </span>
-                    <span className={days <= 14 ? 'text-[#C81018] font-semibold' : 'text-[#15803D] font-semibold'}>
+                    <span className={days <= 14 ? 'text-[#E3010B] font-semibold' : 'text-[#15803D] font-semibold'}>
                       {days === 0
                         ? lang === 'de' ? 'Heute' : lang === 'ar' ? 'اليوم' : 'Bugün'
                         : lang === 'de' ? `in ${days} Tg.` : lang === 'ar' ? `${days} يوم` : `${days} gün`}
@@ -215,7 +215,7 @@ export function BoardPage({
             <button
               type="button"
               onClick={openNew}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#C81018] cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               {t.addAnnouncementBtn}
@@ -234,14 +234,14 @@ export function BoardPage({
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#525B68]">
                     {item.pinned && (
                       <>
-                        <span className="inline-flex items-center gap-1 font-semibold text-[#C81018]">
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#E3010B]">
                           <Pin className="w-3 h-3" />
                           {t.pinnedLabel}
                         </span>
                         <span aria-hidden="true">·</span>
                       </>
                     )}
-                    <span className={item.category === 'urgent' ? 'font-semibold text-[#C81018]' : ''}>
+                    <span className={item.category === 'urgent' ? 'font-semibold text-[#E3010B]' : ''}>
                       {t.annCategories[item.category]}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -261,7 +261,7 @@ export function BoardPage({
                       onClick={() => onTogglePin(item)}
                       title={item.pinned ? t.unpinAction : t.pinAction}
                       className={`p-1.5 hover:bg-[#F1F3F6] transition-colors cursor-pointer ${
-                        item.pinned ? 'text-[#C81018]' : 'text-[#525B68]'
+                        item.pinned ? 'text-[#E3010B]' : 'text-[#525B68]'
                       }`}
                     >
                       <Pin className="w-4 h-4" />
@@ -282,7 +282,7 @@ export function BoardPage({
                         }
                       }}
                       title={t.deleteBtn}
-                      className="p-1.5 text-[#525B68] hover:text-[#C81018] hover:bg-[#FDF2F2] cursor-pointer"
+                      className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -374,7 +374,7 @@ export function BoardPage({
                     type="checkbox"
                     checked={pinned}
                     onChange={(e) => setPinned(e.target.checked)}
-                    className="w-4 h-4 accent-[#C81018]"
+                    className="w-4 h-4 accent-[#E3010B]"
                   />
                   <span>{t.pinnedLabel}</span>
                 </label>
@@ -390,7 +390,7 @@ export function BoardPage({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] disabled:opacity-60 cursor-pointer"
                 >
                   {submitting ? t.savingBtn : t.saveBtn}
                 </button>

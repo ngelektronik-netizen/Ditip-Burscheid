@@ -7,7 +7,7 @@ import type { Language, Member, PaymentMethod } from '../types';
 export type ImportedMemberDraft = Omit<
   Member,
   'id' | 'sortKey' | 'createdBy' | 'createdAt' | 'updatedAt'
->;
+> & { gender?: 'E' | 'K' };
 
 interface ExcelImportModalProps {
   lang: Language;
@@ -211,15 +211,21 @@ export function ExcelImportModal({
   const handleDownloadTemplate = () => {
     const headers =
       lang === 'de'
-        ? [['Vor- und Nachname', 'Telefon', 'Adresse', 'Geburtsdatum', 'Eintrittsjahr', 'Beitrag', 'Zahlungsart', 'Mitglieds-Nr.', 'E-Mail', 'Notiz']]
+        ? [['Vor- und Nachname', 'Geschlecht', 'Telefon', 'Adresse', 'Geburtsdatum', 'Eintrittsjahr', 'Beitrag', 'Zahlungsart', 'Mitglieds-Nr.', 'E-Mail', 'Notiz']]
         : lang === 'ar'
-        ? [['الاسم الكامل', 'الهاتف', 'العنوان', 'تاريخ الميلاد', 'سنة الانضمام', 'الاشتراك', 'طريقة الدفع', 'رقم العضوية', 'البريد', 'ملاحظات']]
-        : [['Adı Soyadı', 'Telefon', 'Adres', 'Doğum Tarihi', 'Üyelik Yılı', 'Aidat', 'Ödeme Şekli', 'Üye No', 'E-Posta', 'Not']];
+        ? [['الاسم الكامل', 'الجنس', 'الهاتف', 'العنوان', 'تاريخ الميلاد', 'سنة الانضمام', 'الاشتراك', 'طريقة الدفع', 'رقم العضوية', 'البريد', 'ملاحظات']]
+        : [['Adı Soyadı', 'Cinsiyet', 'Telefon', 'Adres', 'Doğum Tarihi', 'Üyelik Yılı', 'Aidat', 'Ödeme Şekli', 'Üye No', 'E-Posta', 'Not']];
 
     const sample =
       lang === 'de'
-        ? [['Ahmet Yılmaz', '0176 1234567', 'Massiefen 1, 51399 Burscheid', '1980-05-12', '2014', '15', 'Bank', '101', '', '']]
-        : [['Ahmet Yılmaz', '0176 1234567', 'Massiefen 1, 51399 Burscheid', '1980-05-12', '2014', '15', 'Banka', '101', '', '']];
+        ? [
+            ['Ahmet Yılmaz', 'E', '0176 1234567', 'Massiefen 1, 51399 Burscheid', '1980-05-12', '2014', '15', 'Bank', '', '', ''],
+            ['Ayşe Demir', 'K', '0176 7654321', 'Massiefen 2, 51399 Burscheid', '1985-03-20', '2016', '15', 'Bar', '', '', ''],
+          ]
+        : [
+            ['Ahmet Yılmaz', 'E', '0176 1234567', 'Massiefen 1, 51399 Burscheid', '1980-05-12', '2014', '15', 'Banka', '', '', ''],
+            ['Ayşe Demir', 'K', '0176 7654321', 'Massiefen 2, 51399 Burscheid', '1985-03-20', '2016', '15', 'Elden', '', '', ''],
+          ];
 
     const ws = XLSX.utils.aoa_to_sheet([...headers, ...sample]);
     const wb = XLSX.utils.book_new();
@@ -254,6 +260,7 @@ export function ExcelImportModal({
     const colNo = findCol(['uyeno', 'mitgliedsnr', 'mitgliedsnummer', 'memberno', 'nr']);
     const colEmail = findCol(['email', 'eposta', 'mail']);
     const colBio = findCol(['biyografi', 'biografie', 'not', 'notes']);
+    const colGender = findCol(['cinsiyet', 'geschlecht', 'gender', 'anrede', 'salutation']);
 
     const feeFallback = Math.max(0, Number(defaultFee.replace(',', '.')) || 0);
     const drafts: ImportedMemberDraft[] = [];
@@ -283,8 +290,25 @@ export function ExcelImportModal({
       const rawFee = colFee >= 0 ? String(row[colFee] ?? '').replace(',', '.').replace(/[^\d.]/g, '') : '';
       const parsedFee = rawFee ? Number(rawFee) : feeFallback;
 
+      const rawGender = colGender >= 0 ? String(row[colGender] ?? '').trim().toLowerCase() : '';
+      const rawNo = colNo >= 0 ? String(row[colNo] ?? '').trim() : '';
+      const isFemale =
+        rawGender === 'k' ||
+        rawGender === 'w' ||
+        rawGender === 'f' ||
+        rawGender.includes('kadin') ||
+        rawGender.includes('kadın') ||
+        rawGender.includes('frau') ||
+        rawGender.includes('bayan') ||
+        rawGender.includes('hanim') ||
+        rawGender.includes('female') ||
+        rawGender.includes('أنثى') ||
+        rawNo.toUpperCase().startsWith('K');
+      const gender: 'E' | 'K' = isFemale ? 'K' : 'E';
+
       drafts.push({
-        memberNo: colNo >= 0 ? String(row[colNo] ?? '').trim().slice(0, 40) : '',
+        memberNo: rawNo.slice(0, 40),
+        gender,
         fullName,
         phone: colPhone >= 0 ? String(row[colPhone] ?? '').trim().slice(0, 60) : '',
         address: colAddr >= 0 ? String(row[colAddr] ?? '').trim().slice(0, 240) : '',
@@ -365,7 +389,7 @@ export function ExcelImportModal({
           </div>
 
           {error && (
-            <div className="rounded-xl bg-[#FDF2F2] border border-[#C81018]/40 px-4 py-3 text-xs text-[#A10D13]">
+            <div className="rounded-xl bg-[#FDF2F2] border border-[#E3010B]/40 px-4 py-3 text-xs text-[#B80009]">
               {error}
             </div>
           )}

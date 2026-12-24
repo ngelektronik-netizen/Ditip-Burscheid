@@ -682,8 +682,8 @@ export async function generateBeitragCertificatePdf(
     signatureDataUrl,
   } = opts;
 
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const pageW = 297;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = 210;
   const marginX = 20;
 
   const [mosqueImg, stampImg] = await Promise.all([
@@ -698,138 +698,152 @@ export async function generateBeitragCertificatePdf(
 
   // Mosque silhouette emblem (top-left)
   if (mosqueImg) {
-    doc.addImage(mosqueImg, 'PNG', marginX - 2, 11, 56, 31.2);
+    doc.addImage(mosqueImg, 'PNG', marginX, 18, 44, 24.5);
   }
 
-  // Association name & address (top-right next to mosque)
-  const headerTextCenterX = 178;
+  // Association name & address (right of mosque emblem)
+  const headerTextX = marginX + 49;
+  const headerTextW = pageW - marginX - headerTextX;
+  const headerTextCenterX = headerTextX + headerTextW / 2;
+
   doc.setFont('times', 'bold');
-  doc.setFontSize(20.5);
+  doc.setFontSize(14.5);
   doc.setTextColor(navyR, navyG, navyB);
-  doc.text(
+  const orgLines = doc.splitTextToSize(
     pdfSafe(publicConfig.legalName || 'DITIB - Tuerkisch Islamischer Kultur Verein e. V.'),
-    headerTextCenterX,
-    26,
-    { align: 'center' },
-  );
+    headerTextW,
+  ) as string[];
+  doc.text(orgLines, headerTextCenterX, orgLines.length > 1 ? 24 : 28, { align: 'center' });
 
   doc.setFont('times', 'normal');
-  doc.setFontSize(14);
+  doc.setFontSize(10.5);
   doc.setTextColor(20, 24, 31);
   doc.text(
     pdfSafe(
       `${publicConfig.street || 'Massiefen 1'}, ${publicConfig.postalCity || '51399 Burscheid'} · Telefon: ${publicConfig.phone || '02174 63646'}`,
     ),
     headerTextCenterX,
-    35.5,
+    orgLines.length > 1 ? 37 : 36,
     { align: 'center' },
   );
 
   // Horizontal navy rule
   doc.setDrawColor(navyR, navyG, navyB);
-  doc.setLineWidth(0.9);
-  doc.line(marginX, 46, pageW - marginX, 46);
+  doc.setLineWidth(0.85);
+  doc.line(marginX, 49, pageW - marginX, 49);
 
   // Centered main title
   doc.setFont('times', 'bold');
-  doc.setFontSize(28);
+  doc.setFontSize(22);
   doc.setTextColor(15, 18, 22);
-  doc.text('Bescheinigung über Mitgliedsbeitrag', pageW / 2, 66, { align: 'center' });
+  doc.text('Bescheinigung über Mitgliedsbeitrag', pageW / 2, 74, { align: 'center' });
 
-  doc.setFontSize(18);
-  doc.text('für das Finanzamt', pageW / 2, 75, { align: 'center' });
+  doc.setFontSize(15);
+  doc.text('für das Finanzamt', pageW / 2, 83, { align: 'center' });
 
   // Body confirmation lines
-  const bodyX = marginX + 2;
+  const bodyX = marginX;
+  const bodyW = pageW - marginX * 2;
   doc.setFont('times', 'normal');
-  doc.setFontSize(15.5);
+  doc.setFontSize(13.5);
   doc.setTextColor(20, 24, 31);
-  doc.text('Hiermit wird bestätigt, dass der/die', bodyX, 94);
+  doc.text('Hiermit wird bestätigt, dass der/die', bodyX, 110);
 
   // Salutation + Member Name on underlined line
   doc.setFont('times', 'bold');
-  doc.setFontSize(16.5);
-  doc.text(salutation, bodyX, 108);
+  doc.setFontSize(14);
+  doc.text(salutation, bodyX, 126);
   const salutationW = doc.getTextWidth(salutation) + 4;
-  const lineEndNameX = pageW - marginX - 42;
+  const lineEndNameX = pageW - marginX;
   doc.setDrawColor(25, 29, 36);
   doc.setLineWidth(0.45);
-  doc.line(bodyX + salutationW, 109.5, lineEndNameX, 109.5);
+  doc.line(bodyX + salutationW, 127.8, lineEndNameX, 127.8);
 
   doc.setFont('times', 'bold');
-  doc.setFontSize(16.5);
-  doc.text(pdfSafe(member.fullName), bodyX + salutationW + 4, 107.5);
+  doc.setFontSize(14.5);
+  doc.text(pdfSafe(member.fullName), bodyX + salutationW + 4, 125.5);
 
   if (includeMemberId && member.memberNo) {
     doc.setFont('times', 'normal');
-    doc.setFontSize(11);
+    doc.setFontSize(10.5);
     doc.setTextColor(85, 92, 102);
-    doc.text(pdfSafe(`(Mitglieds-Nr.: ${member.memberNo})`), lineEndNameX + 3, 107.5);
+    doc.text(pdfSafe(`Mitglieds-ID: ${member.memberNo}`), bodyX, 134);
     doc.setTextColor(20, 24, 31);
   }
 
   // Year & Contribution Amount sentence
   doc.setFont('times', 'normal');
-  doc.setFontSize(15.5);
-  const yRow1 = 122;
+  doc.setFontSize(13.5);
+  const yRow1 = includeMemberId && member.memberNo ? 148 : 144;
   const p1 = 'Mitglied unseres Vereins ist und im Jahr ';
   doc.text(p1, bodyX, yRow1);
   const xYearStart = bodyX + doc.getTextWidth(p1);
-  const yearLineW = 30;
+  const yearLineW = 24;
   doc.line(xYearStart, yRow1 + 1.5, xYearStart + yearLineW, yRow1 + 1.5);
   doc.setFont('times', 'bold');
   doc.text(String(year), xYearStart + yearLineW / 2, yRow1 - 0.3, { align: 'center' });
 
   doc.setFont('times', 'normal');
-  const p2 = ' einen Mitgliedsbeitrag in Höhe von';
+  const p2 = ' einen Mitgliedsbeitrag';
   doc.text(p2, xYearStart + yearLineW + 1, yRow1);
 
-  const yRow2 = 134;
+  const yRow2 = yRow1 + 12;
+  const p3 = 'in Höhe von ';
+  doc.text(p3, bodyX, yRow2);
+  const xAmtStart = bodyX + doc.getTextWidth(p3);
   const amtFormatted = new Intl.NumberFormat('de-DE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(Math.max(0, amount));
-  const amtLineW = 48;
-  doc.line(bodyX, yRow2 + 1.5, bodyX + amtLineW, yRow2 + 1.5);
+  const amtLineW = 42;
+  doc.line(xAmtStart, yRow2 + 1.5, xAmtStart + amtLineW, yRow2 + 1.5);
   doc.setFont('times', 'bold');
-  doc.setFontSize(16);
-  doc.text(amtFormatted, bodyX + amtLineW / 2, yRow2 - 0.3, { align: 'center' });
+  doc.setFontSize(14);
+  doc.text(amtFormatted, xAmtStart + amtLineW / 2, yRow2 - 0.3, { align: 'center' });
 
   doc.setFont('times', 'normal');
-  doc.setFontSize(15.5);
-  doc.text(' € geleistet hat.', bodyX + amtLineW + 1, yRow2);
+  doc.setFontSize(13.5);
+  doc.text(' € geleistet hat.', xAmtStart + amtLineW + 1, yRow2);
 
   // Legal tax deductibility paragraph
-  doc.setFontSize(15.5);
-  doc.text(
+  doc.setFontSize(13);
+  const legalLines = doc.splitTextToSize(
     'Der Mitgliedsbeitrag ist nach § 10b Abs. 1 EStG als Sonderausgabe steuerlich absetzbar.',
-    bodyX,
-    149,
-  );
+    bodyW,
+  ) as string[];
+  doc.text(legalLines, bodyX, yRow2 + 18);
 
-  // Bottom footer: Date (left), Signature (center), Blue Circular Stamp (right)
-  const footerBaseY = 180;
+  // Bottom footer: Date (top-left of footer), Signature (center-left), Blue Circular Stamp (right)
   const cityLabel = (publicConfig.postalCity || 'Burscheid').replace(/^\d+\s*/, '').trim() || 'Burscheid';
+  const footerBaseY = 236;
+
   doc.setFont('times', 'normal');
-  doc.setFontSize(15);
+  doc.setFontSize(13);
   doc.text(
     pdfSafe(`${cityLabel}, den ${formatDateDisplay(issueDate, 'de')}`),
     bodyX,
-    footerBaseY - 4,
+    footerBaseY - 28,
   );
 
-  // Center signature line & optional signature image
-  const sigCenterX = pageW / 2 + 6;
-  const sigHalfW = 42;
+  // Signature line & optional signature image
+  const sigCenterX = bodyX + 38;
+  const sigHalfW = 36;
   if (signatureDataUrl) {
     try {
       const sigProps = doc.getImageProperties(signatureDataUrl);
-      const maxSigW = 68;
-      const maxSigH = 22;
+      const maxSigW = 60;
+      const maxSigH = 20;
       const ratio = Math.min(maxSigW / sigProps.width, maxSigH / sigProps.height);
       const sw = sigProps.width * ratio;
       const sh = sigProps.height * ratio;
-      doc.addImage(signatureDataUrl, sigDataUrlFormat(signatureDataUrl), sigCenterX - sw / 2, footerBaseY - 2 - sh, sw, sh);
+      doc.addImage(
+        signatureDataUrl,
+        sigDataUrlFormat(signatureDataUrl),
+        sigCenterX - sw / 2,
+        footerBaseY - 2 - sh,
+        sw,
+        sh,
+      );
     } catch {
       // ignore invalid signature image
     }
@@ -839,20 +853,31 @@ export async function generateBeitragCertificatePdf(
   doc.line(sigCenterX - sigHalfW, footerBaseY, sigCenterX + sigHalfW, footerBaseY);
 
   doc.setFont('times', 'bold');
-  doc.setFontSize(15);
-  doc.text(pdfSafe(chairmanName || '1. Vorsitzender'), sigCenterX, footerBaseY + 7.5, {
+  doc.setFontSize(13);
+  doc.text(pdfSafe(chairmanName || 'Nihat Gökler'), sigCenterX, footerBaseY + 6.5, {
     align: 'center',
   });
   doc.setFont('times', 'normal');
-  doc.setFontSize(13.5);
-  doc.text(pdfSafe(chairmanTitle || '(1. Vorsitzender)'), sigCenterX, footerBaseY + 14.5, {
+  doc.setFontSize(12);
+  doc.text(pdfSafe(chairmanTitle || '(1. Vorsitzender)'), sigCenterX, footerBaseY + 13, {
     align: 'center',
   });
 
   // Circular blue stamp (right)
   if (stampImg) {
-    doc.addImage(stampImg, 'PNG', pageW - marginX - 50, 146, 52, 51.5);
+    doc.addImage(stampImg, 'PNG', pageW - marginX - 50, footerBaseY - 36, 48, 47.5);
   }
+
+  // Subtle bottom address footer
+  doc.setFont('times', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(115, 122, 132);
+  doc.text(
+    pdfSafe(`${publicConfig.legalName} · ${publicConfig.street}, ${publicConfig.postalCity} · Tel.: ${publicConfig.phone}`),
+    pageW / 2,
+    281,
+    { align: 'center' },
+  );
 
   const safeFile = member.fullName.replace(/[^a-zA-Z0-9_-]+/g, '_');
   doc.save(`Mitgliedsbeitrag-${safeFile}-${year}.pdf`);

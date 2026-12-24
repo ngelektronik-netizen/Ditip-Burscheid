@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6">
           <div className="max-w-lg w-full bg-white border border-[#E2E5E9] p-8 space-y-4">
-            <div className="flex items-center gap-3 text-[#C81018]">
+            <div className="flex items-center gap-3 text-[#E3010B]">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <h2 className="text-lg font-semibold text-[#14181F]">
                 Bir hata oluştu / Ein Fehler ist aufgetreten
@@ -46,7 +46,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.handleReload}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#C81018] hover:bg-[#A10D13] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#E3010B] hover:bg-[#B80009] transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               Sayfayı Yenile / Neu laden

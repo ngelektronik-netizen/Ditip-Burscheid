@@ -51,10 +51,10 @@ export const DEFAULT_AREA_STYLES: Record<ThemeAreaKey, AreaStyleConfig> = {
     borderWidth: 1,
   },
   button: {
-    bgColor: '#C81018',
+    bgColor: '#E3010B',
     bgOpacity: 100,
     textColor: '#FFFFFF',
-    borderColor: '#C81018',
+    borderColor: '#E3010B',
     borderWidth: 1,
   },
 };
@@ -68,7 +68,7 @@ export const THEME_SWATCHES = [
   '#ECFDF5',
   '#EFF6FF',
   '#F5F3FF',
-  '#C81018',
+  '#E3010B',
   '#15803D',
   '#1D4ED8',
   '#B45309',

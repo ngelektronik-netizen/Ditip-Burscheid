@@ -62,12 +62,12 @@ export function YearSelector({
           onClick={openAdd}
           title={addTitle}
           aria-label={addTitle}
-          className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-white border border-[#E2E5E9] text-[#14181F] hover:border-[#C81018] hover:text-[#C81018] cursor-pointer transition-colors"
+          className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-white border border-[#E2E5E9] text-[#14181F] hover:border-[#E3010B] hover:text-[#E3010B] cursor-pointer transition-colors"
         >
           <Plus className="w-4 h-4" />
         </button>
       ) : (
-        <div className="inline-flex items-center gap-1 bg-white border border-[#C81018]/50 rounded-xl px-1.5 py-1">
+        <div className="inline-flex items-center gap-1 bg-white border border-[#E3010B]/50 rounded-xl px-1.5 py-1">
           <input
             type="number"
             min={2000}

@@ -183,7 +183,7 @@ export function ReceiptCameraModal({
                 <button
                   type="button"
                   onClick={handleTakePhoto}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] cursor-pointer"
                 >
                   <Camera className="w-4 h-4" />
                   {t.captureTakePhoto}
@@ -214,7 +214,7 @@ export function ReceiptCameraModal({
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#C81018] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] disabled:opacity-60 cursor-pointer"
               >
                 <FileDown className="w-4 h-4" />
                 {saving ? t.savingBtn : t.captureSavePdf}

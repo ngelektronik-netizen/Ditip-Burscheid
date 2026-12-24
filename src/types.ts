@@ -1,12 +1,25 @@
 export type Language = 'tr' | 'de' | 'ar';
 
-export type NavTab = 'home' | 'board' | 'qibla' | 'members' | 'kasse' | 'reports' | 'association' | 'access';
+export type NavTab = 'home' | 'board' | 'qibla' | 'vorstand' | 'members' | 'kasse' | 'reports' | 'association' | 'access';
+
+export type CommitteeGroup = 'board' | 'audit' | 'advisory';
+
+export interface CommitteeMember {
+  id: string;
+  group: CommitteeGroup;
+  roleTitle: string;
+  fullName: string;
+  phone?: string;
+  email?: string;
+  duties?: string;
+  photoDataUrl?: string;
+}
 
 export type AppRole = 'developer' | 'admin' | 'manager' | 'treasurer' | 'member' | 'guest';
 
 export type StaffRole = 'developer' | 'admin' | 'manager' | 'treasurer';
 
-export type PermissionPage = 'home' | 'board' | 'qibla' | 'members' | 'kasse' | 'reports' | 'association';
+export type PermissionPage = 'home' | 'board' | 'qibla' | 'vorstand' | 'members' | 'kasse' | 'reports' | 'association';
 
 export interface AccessRequest {
   id: string;

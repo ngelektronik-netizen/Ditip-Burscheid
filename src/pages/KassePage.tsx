@@ -366,7 +366,7 @@ export function KassePage({
                       if (window.confirm(t.confirmDelete)) onDeleteTransaction(tx);
                     }}
                     title={t.deleteBtn}
-                    className="p-1.5 rounded-lg text-[#525B68] hover:text-[#C81018] hover:bg-[#FDF2F2] cursor-pointer"
+                    className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -430,7 +430,7 @@ export function KassePage({
                         className={`p-1.5 rounded-lg border cursor-pointer ${
                           hasReceipt
                             ? 'text-[#15803D] border-[#15803D]/40 bg-[#F0FDF4]'
-                            : 'text-[#14181F] border-[#E2E5E9] bg-[#F8F9FA] hover:border-[#C81018] hover:text-[#C81018]'
+                            : 'text-[#14181F] border-[#E2E5E9] bg-[#F8F9FA] hover:border-[#E3010B] hover:text-[#E3010B]'
                         }`}
                       >
                         <Camera className="w-4 h-4" />
@@ -440,7 +440,7 @@ export function KassePage({
                           type="button"
                           onClick={() => handleDownloadExistingPdf(tx)}
                           title={t.receiptViewPdfBtn}
-                          className="p-1.5 rounded-lg text-[#14181F] hover:text-[#C81018] hover:bg-[#FDF2F2] cursor-pointer"
+                          className="p-1.5 rounded-lg text-[#14181F] hover:text-[#E3010B] hover:bg-[#FDF2F2] cursor-pointer"
                         >
                           <FileDown className="w-4 h-4" />
                         </button>
@@ -451,7 +451,7 @@ export function KassePage({
                           if (window.confirm(t.confirmDelete)) onDeleteTransaction(tx);
                         }}
                         title={t.deleteBtn}
-                        className="p-1.5 rounded-lg text-[#525B68] hover:text-[#C81018] hover:bg-[#FDF2F2] cursor-pointer"
+                        className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -524,7 +524,7 @@ export function KassePage({
               onClick={() => setSubTab(key)}
               className={`rounded-t-xl border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'px-4 py-2.5 text-sm font-bold bg-white text-[#C81018] border-[#CFD5DE] border-b-white -mb-[1px]'
+                  ? 'px-4 py-2.5 text-sm font-bold bg-white text-[#E3010B] border-[#CFD5DE] border-b-white -mb-[1px]'
                   : 'px-3 py-2 text-xs font-medium bg-[#E9EDF3] text-[#374151] border-[#CFD5DE] hover:bg-white/80'
               }`}
             >
@@ -539,7 +539,7 @@ export function KassePage({
         <button
           type="button"
           onClick={() => setSubTab('tea_house')}
-          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#C81018]/50 cursor-pointer"
+          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#E3010B]/50 cursor-pointer"
         >
           <p className="text-xs text-[#525B68]">{subLabels.tea_house}</p>
           <p className="font-mono text-xl font-semibold text-[#14181F] mt-1 tabular-nums">
@@ -640,7 +640,7 @@ export function KassePage({
                   type="button"
                   onClick={() => handleQuickCameraClick('canteen_expense')}
                   title={t.receiptCameraBtn}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#C81018] hover:text-[#C81018] rounded-xl cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B] rounded-xl cursor-pointer"
                 >
                   <Camera className="w-4 h-4" />
                   <span className="hidden sm:inline">{t.receiptCameraShort}</span>
@@ -648,7 +648,7 @@ export function KassePage({
                 <button
                   type="button"
                   onClick={() => openAddModal('expense', 'canteen_expense')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
                   {t.addExpenseBtn}
@@ -695,7 +695,7 @@ export function KassePage({
               <button
                 type="button"
                 onClick={() => handleQuickCameraClick('building_expense')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#C81018] hover:text-[#C81018] rounded-xl cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B] rounded-xl cursor-pointer"
               >
                 <Camera className="w-4 h-4" />
                 <span>{t.receiptCameraBtn}</span>
@@ -703,7 +703,7 @@ export function KassePage({
               <button
                 type="button"
                 onClick={() => openAddModal('expense', 'building_expense')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5" />
                 {t.addExpenseBtn}
@@ -741,7 +741,7 @@ export function KassePage({
                   type="button"
                   onClick={() => handleQuickCameraClick('building_expense')}
                   title={t.receiptCameraBtn}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#C81018] hover:text-[#C81018] rounded-xl whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B] rounded-xl whitespace-nowrap cursor-pointer"
                 >
                   <Camera className="w-4 h-4" />
                   <span>{t.receiptCameraShort}</span>
@@ -749,7 +749,7 @@ export function KassePage({
                 <button
                   type="button"
                   onClick={() => openAddModal('expense')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl whitespace-nowrap cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
                   {t.addExpenseBtn}
@@ -767,7 +767,7 @@ export function KassePage({
           <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E2E5E9]">
               <h3 className="text-sm font-bold text-[#14181F] flex items-center gap-2">
-                <Camera className="w-4 h-4 text-[#C81018]" />
+                <Camera className="w-4 h-4 text-[#E3010B]" />
                 {t.receiptCameraBtn}
               </h3>
               <button
@@ -789,7 +789,7 @@ export function KassePage({
                     true,
                   );
                 }}
-                className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+                className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {lang === 'de' ? 'Neue Ausgabe + Kamera' : 'Yeni Çıkış Ekle & Kamera Aç'}
@@ -815,7 +815,7 @@ export function KassePage({
                     </div>
                     <Camera
                       className={`w-4 h-4 shrink-0 ${
-                        receiptByTxId[tx.id] ? 'text-[#15803D]' : 'text-[#C81018]'
+                        receiptByTxId[tx.id] ? 'text-[#15803D]' : 'text-[#E3010B]'
                       }`}
                     />
                   </button>
@@ -969,14 +969,14 @@ export function KassePage({
                       className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono"
                     />
                   </div>
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDF2F2] border border-[#C81018]/25 text-xs font-medium text-[#14181F] cursor-pointer">
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDF2F2] border border-[#E3010B]/25 text-xs font-medium text-[#14181F] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={openCameraAfterSave}
                       onChange={(e) => setOpenCameraAfterSave(e.target.checked)}
-                      className="w-4 h-4 accent-[#C81018]"
+                      className="w-4 h-4 accent-[#E3010B]"
                     />
-                    <Camera className="w-4 h-4 text-[#C81018] shrink-0" />
+                    <Camera className="w-4 h-4 text-[#E3010B] shrink-0" />
                     <span>
                       {lang === 'de'
                         ? 'Nach dem Speichern direkt Kamera für Beleg-PDF öffnen'
@@ -1025,7 +1025,7 @@ export function KassePage({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#C81018] rounded-xl disabled:opacity-60 cursor-pointer"
+                  className="px-5 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] rounded-xl disabled:opacity-60 cursor-pointer"
                 >
                   {submitting ? t.savingBtn : t.saveBtn}
                 </button>

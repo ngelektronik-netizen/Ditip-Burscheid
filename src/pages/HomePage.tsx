@@ -112,34 +112,42 @@ export function HomePage({
       >
         <div className="lg:col-span-6 p-6 sm:p-10 flex flex-col justify-between gap-6">
           <div className="space-y-5">
-            <div className="flex items-center gap-4">
-              <img
-                src="/assets/ditib-logo.png"
-                alt="DITIB Logo"
-                className="h-14 sm:h-16 w-auto object-contain shrink-0"
-                referrerPolicy="no-referrer"
-              />
-              <div className="min-w-0">
-                <p className="text-xs font-medium opacity-75">{t.homeWelcomeKicker}</p>
-                <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
-                  {config.clubName}
-                </h1>
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <img
+                  src="/assets/ditib-logo.png"
+                  alt="DITIB Logo"
+                  className="h-14 sm:h-16 w-auto object-contain shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium opacity-75">{t.homeWelcomeKicker}</p>
+                  <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
+                    {config.clubName}
+                  </h1>
+                </div>
               </div>
+              <img
+                src="/assets/ditib-mosque-red.png"
+                alt=""
+                aria-hidden="true"
+                className="hidden sm:block h-14 md:h-16 w-auto object-contain shrink-0 select-none"
+              />
             </div>
 
             <div className="space-y-1.5 pt-4 border-t border-[#E2E5E9]">
               <p className="text-base sm:text-lg font-semibold">{config.legalName}</p>
               <p className="text-sm opacity-80 flex items-center gap-2">
-                <MapPin className="w-4 h-4 shrink-0 text-[#C81018]" />
+                <MapPin className="w-4 h-4 shrink-0 text-[#E3010B]" />
                 <span>
                   {config.street}, {config.postalCity}
                 </span>
               </p>
               <p className="text-sm font-medium flex items-center gap-2">
-                <Phone className="w-4 h-4 shrink-0 text-[#C81018]" />
+                <Phone className="w-4 h-4 shrink-0 text-[#E3010B]" />
                 <a
                   href={`tel:${config.phone.replace(/\s+/g, '')}`}
-                  className="hover:text-[#C81018] transition-colors font-mono tabular-nums"
+                  className="hover:text-[#E3010B] transition-colors font-mono tabular-nums"
                   dir="ltr"
                 >
                   {t.phoneLabel}: {config.phone}
@@ -153,7 +161,7 @@ export function HomePage({
               type="button"
               style={btnStyle}
               onClick={() => onNavigate('board')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors cursor-pointer"
             >
               {t.navBoard}
               <ArrowRight className="w-4 h-4" />
@@ -201,7 +209,7 @@ export function HomePage({
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Clock className="w-4 h-4 text-[#C81018]" />
+              <Clock className="w-4 h-4 text-[#E3010B]" />
               <h2 className="text-base font-semibold">DITIB {t.prayerTimesTitle}</h2>
               <span className="text-xs opacity-70">
                 · {config.prayerCity} · {prayerSource === 'diyanet' ? 'Diyanet / DITIB' : 'Manuel'}
@@ -221,7 +229,7 @@ export function HomePage({
                   key={key}
                   className={`p-3.5 rounded-xl border flex flex-col gap-1 ${
                     isNext
-                      ? 'bg-[#FDF2F2] border-[#C81018]/40 text-[#14181F]'
+                      ? 'bg-[#FDF2F2] border-[#E3010B]/40 text-[#14181F]'
                       : 'bg-[#F8F9FA] border-[#E2E5E9] text-[#14181F]'
                   }`}
                 >
@@ -231,7 +239,7 @@ export function HomePage({
                   </span>
                   <span
                     className={`font-mono text-2xl font-semibold tabular-nums ${
-                      isNext ? 'text-[#C81018]' : 'text-[#14181F]'
+                      isNext ? 'text-[#E3010B]' : 'text-[#14181F]'
                     }`}
                     dir="ltr"
                   >
@@ -256,7 +264,7 @@ export function HomePage({
             <button
               type="button"
               onClick={() => onNavigate('qibla')}
-              className="text-xs font-semibold text-[#C81018] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-[#E3010B] hover:underline cursor-pointer"
             >
               {t.viewAll}
             </button>
@@ -276,7 +284,7 @@ export function HomePage({
             <button
               type="button"
               onClick={() => onNavigate('board')}
-              className="text-xs font-semibold text-[#C81018] hover:underline whitespace-nowrap cursor-pointer"
+              className="text-xs font-semibold text-[#E3010B] hover:underline whitespace-nowrap cursor-pointer"
             >
               {t.viewAll}
             </button>
@@ -324,7 +332,7 @@ export function HomePage({
                   <div className="flex flex-wrap items-center gap-2 text-xs opacity-70">
                     {item.pinned && (
                       <>
-                        <span className="inline-flex items-center gap-1 font-semibold text-[#C81018]">
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#E3010B]">
                           <Pin className="w-3 h-3" />
                           {t.pinnedLabel}
                         </span>
@@ -374,7 +382,7 @@ export function HomePage({
               <div className="pt-2 border-t border-[#E2E5E9]">
                 <dt className="text-xs opacity-70">{t.phoneLabel}</dt>
                 <dd className="font-mono font-medium mt-0.5 tabular-nums" dir="ltr">
-                  <a href={`tel:${config.phone.replace(/\s+/g, '')}`} className="hover:text-[#C81018]">
+                  <a href={`tel:${config.phone.replace(/\s+/g, '')}`} className="hover:text-[#E3010B]">
                     {config.phone}
                   </a>
                 </dd>
@@ -384,7 +392,7 @@ export function HomePage({
                   <dt className="text-xs opacity-70">{t.emailLabel}</dt>
                   <dd className="font-medium mt-0.5 flex items-center gap-1.5" dir="ltr">
                     <Mail className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                    <a href={`mailto:${config.publicEmail}`} className="hover:text-[#C81018] truncate">
+                    <a href={`mailto:${config.publicEmail}`} className="hover:text-[#E3010B] truncate">
                       {config.publicEmail}
                     </a>
                   </dd>
@@ -445,13 +453,13 @@ export function HomePage({
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9]">
           <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[#C81018]" />
+            <Calendar className="w-4 h-4 text-[#E3010B]" />
             <h2 className="text-base font-semibold">{t.upcomingEventsTitle}</h2>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('association')}
-            className="text-xs font-semibold text-[#C81018] hover:underline whitespace-nowrap cursor-pointer"
+            className="text-xs font-semibold text-[#E3010B] hover:underline whitespace-nowrap cursor-pointer"
           >
             {t.viewAll}
           </button>

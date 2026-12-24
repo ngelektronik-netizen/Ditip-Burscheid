@@ -37,7 +37,13 @@ import {
   signOutUser,
   testConnection,
 } from './lib/firebase';
-import { formatMemberNo, getNextMemberNumber, normalizeSortKey, triggerFileDownload } from './lib/format';
+import {
+  formatMemberNo,
+  getNextMemberNumber,
+  inferMemberGenderFromNo,
+  normalizeSortKey,
+  triggerFileDownload,
+} from './lib/format';
 import {
   fetchDitibBurscheidPrayerTimes,
   getUpcomingReligiousDays,
@@ -60,6 +66,11 @@ import {
 import { AccessControlPage } from './pages/AccessControlPage';
 import { AssociationPage } from './pages/AssociationPage';
 import { BoardPage } from './pages/BoardPage';
+import {
+  COMMITTEES_STORAGE_KEY,
+  CommitteesPage,
+  loadCommittees,
+} from './pages/CommitteesPage';
 import { HomePage } from './pages/HomePage';
 import { KassePage } from './pages/KassePage';
 import { MembersPage } from './pages/MembersPage';
@@ -71,6 +82,7 @@ import type {
   Announcement,
   AppRole,
   CashTransaction,
+  CommitteeMember,
   CommunityEvent,
   GitHubSyncStatus,
   Language,
@@ -160,6 +172,9 @@ export default function App() {
 
   // Private admin data
   const [privateConfig, setPrivateConfig] = useState<PrivateConfig>(DEFAULT_PRIVATE_CONFIG);
+  const [committees, setCommittees] = useState<CommitteeMember[]>(() =>
+    loadCommittees(lang, DEFAULT_PRIVATE_CONFIG.vorsitzenderName),
+  );
   const [members, setMembers] = useState<Member[]>([]);
   const [memberPhotos, setMemberPhotos] = useState<Record<string, string>>({});
   const [yearPayments, setYearPayments] = useState<Record<string, MemberYearPayment>>({});
@@ -187,7 +202,13 @@ export default function App() {
 
   const canViewPage = useCallback(
     (page: NavTab): boolean => {
-      if (page === 'home' || page === 'board' || page === 'qibla' || page === 'association') {
+      if (
+        page === 'home' ||
+        page === 'board' ||
+        page === 'qibla' ||
+        page === 'vorstand' ||
+        page === 'association'
+      ) {
         return true;
       }
       if (page === 'access') return isSuperAdmin;
@@ -210,6 +231,20 @@ export default function App() {
       setToast((prev) => (prev?.id === id ? null : prev));
     }, 4500);
   }, []);
+
+  const handleSaveCommittees = useCallback(
+    (next: CommitteeMember[]) => {
+      setCommittees(next);
+      try {
+        localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    },
+    [showToast, t.savedToast],
+  );
 
   // Language + RTL wiring
   useEffect(() => {
@@ -596,6 +631,7 @@ export default function App() {
       funeralFundNote: publicConfig.funeralFundNote,
     },
     privateConfig: isStaff ? { ...privateConfig, updatedAt: undefined } : undefined,
+    committees,
     announcements: announcements.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
     events: events.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
     members: members.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
@@ -1122,9 +1158,12 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       } else {
-        const autoMemberNo = data.memberNo?.trim()
-          ? data.memberNo.trim().slice(0, 40)
-          : formatMemberNo(getNextMemberNumber(members));
+        const trimmedNo = data.memberNo?.trim() || '';
+        const genderPrefix = inferMemberGenderFromNo(trimmedNo);
+        const autoMemberNo =
+          trimmedNo && /\d/.test(trimmedNo)
+            ? trimmedNo.slice(0, 40)
+            : formatMemberNo(getNextMemberNumber(members, genderPrefix), genderPrefix);
         await setDoc(doc(db, 'members', id), {
           memberNo: autoMemberNo,
           fullName: data.fullName,
@@ -1176,7 +1215,8 @@ export default function App() {
   const handleBulkImportMembers = async (rows: ImportedMemberDraft[]) => {
     if (!user || !isManagerOrAbove || rows.length === 0) return;
     try {
-      let nextSeq = getNextMemberNumber(members);
+      let nextE = getNextMemberNumber(members, 'E');
+      let nextK = getNextMemberNumber(members, 'K');
       const CHUNK = 400;
       for (let i = 0; i < rows.length; i += CHUNK) {
         const slice = rows.slice(i, i + CHUNK);
@@ -1184,9 +1224,12 @@ export default function App() {
         for (const row of slice) {
           const id = makeSafeId('mem');
           const sortKey = normalizeSortKey(row.fullName);
-          const assignedNo = row.memberNo?.trim()
-            ? row.memberNo.trim().slice(0, 40)
-            : formatMemberNo(nextSeq++);
+          const trimmedNo = row.memberNo?.trim() || '';
+          const gender = row.gender || inferMemberGenderFromNo(trimmedNo);
+          const assignedNo =
+            trimmedNo && /\d/.test(trimmedNo)
+              ? trimmedNo.slice(0, 40)
+              : formatMemberNo(gender === 'K' ? nextK++ : nextE++, gender);
           batch.set(doc(db, 'members', id), {
             memberNo: assignedNo,
             fullName: row.fullName.slice(0, 140),
@@ -1235,14 +1278,16 @@ export default function App() {
     if (missing.length === 0) return;
 
     try {
-      let nextSeq = getNextMemberNumber(members);
+      let nextE = getNextMemberNumber(members, 'E');
+      let nextK = getNextMemberNumber(members, 'K');
       const CHUNK = 400;
       for (let i = 0; i < missing.length; i += CHUNK) {
         const slice = missing.slice(i, i + CHUNK);
         const batch = writeBatch(db);
         for (const m of slice) {
+          const g = inferMemberGenderFromNo(m.memberNo);
           batch.update(doc(db, 'members', m.id), {
-            memberNo: formatMemberNo(nextSeq++),
+            memberNo: formatMemberNo(g === 'K' ? nextK++ : nextE++, g),
             updatedAt: serverTimestamp(),
           });
         }
@@ -1452,6 +1497,10 @@ export default function App() {
         key: 'qibla',
         label: lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble',
       },
+      {
+        key: 'vorstand',
+        label: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'الإدارة' : 'Yönetim',
+      },
       { key: 'members', label: t.navMembers, locked: !canViewPage('members') },
       { key: 'kasse', label: t.navKasse, locked: !canViewPage('kasse') },
       { key: 'reports', label: t.navReports, locked: !canViewPage('reports') },
@@ -1547,6 +1596,15 @@ export default function App() {
             prayerSource={prayerSource}
             hijriDate={hijriDate}
             religiousDays={religiousDays}
+          />
+        );
+      case 'vorstand':
+        return (
+          <CommitteesPage
+            lang={lang}
+            members={committees}
+            canEdit={isManagerOrAbove}
+            onChange={handleSaveCommittees}
           />
         );
       case 'members':
@@ -1811,7 +1869,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLoginModalOpen(true)}
-              className="hover:text-[#C81018] font-medium cursor-pointer"
+              className="hover:text-[#E3010B] font-medium cursor-pointer"
             >
               Login
             </button>
@@ -1868,7 +1926,7 @@ export default function App() {
             toast.tone === 'success'
               ? 'bg-white border-[#15803D]/50 text-[#14181F]'
               : toast.tone === 'error'
-              ? 'bg-[#FDF2F2] border-[#C81018]/50 text-[#A10D13]'
+              ? 'bg-[#FDF2F2] border-[#E3010B]/50 text-[#B80009]'
               : 'bg-white border-[#E2E5E9] text-[#14181F]'
           }`}
         >

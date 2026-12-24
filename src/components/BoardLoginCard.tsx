@@ -13,7 +13,7 @@ export function BoardLoginCard({ t, user, onOpenLogin, onSignOut }: BoardLoginCa
   return (
     <section className="max-w-xl mx-auto my-10 bg-white border border-[#E2E5E9] rounded-2xl p-8 space-y-5">
       <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-xl bg-[#FDF2F2] text-[#C81018] flex items-center justify-center shrink-0">
+        <div className="w-11 h-11 rounded-xl bg-[#FDF2F2] text-[#E3010B] flex items-center justify-center shrink-0">
           <Lock className="w-5 h-5" />
         </div>
         <div>
@@ -28,7 +28,7 @@ export function BoardLoginCard({ t, user, onOpenLogin, onSignOut }: BoardLoginCa
         <button
           type="button"
           onClick={onOpenLogin}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors cursor-pointer"
         >
           <LogIn className="w-4 h-4" />
           Entwickler · Admin · Yönetici · Kassa · Üye

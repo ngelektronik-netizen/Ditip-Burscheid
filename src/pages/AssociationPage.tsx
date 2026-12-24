@@ -130,14 +130,14 @@ export function AssociationPage({
       <section className="bg-white border border-[#E2E5E9]">
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[#E2E5E9]">
           <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[#C81018]" />
+            <Calendar className="w-4 h-4 text-[#E3010B]" />
             <h2 className="text-base font-semibold text-[#14181F]">{t.eventsManageTitle}</h2>
           </div>
           {isAdmin && (
             <button
               type="button"
               onClick={() => setEvtModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               {t.addEventBtn}
@@ -170,7 +170,7 @@ export function AssociationPage({
                       onClick={() => {
                         if (window.confirm(t.confirmDelete)) onDeleteEvent(ev.id);
                       }}
-                      className="p-1.5 text-[#525B68] hover:text-[#C81018] hover:bg-[#FDF2F2] shrink-0 cursor-pointer"
+                      className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] shrink-0 cursor-pointer"
                       title={t.deleteBtn}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -343,7 +343,7 @@ export function AssociationPage({
             <button
               type="submit"
               disabled={savingPub}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#C81018] disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] disabled:opacity-60 cursor-pointer"
             >
               <Save className="w-4 h-4" />
               {savingPub ? t.savingBtn : t.saveBtn}
@@ -458,7 +458,7 @@ export function AssociationPage({
               <button
                 type="submit"
                 disabled={savingPriv}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#C81018] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] disabled:opacity-60 cursor-pointer"
               >
                 <Save className="w-4 h-4" />
                 {savingPriv ? t.savingBtn : t.saveBtn}
@@ -469,7 +469,7 @@ export function AssociationPage({
             <section className="bg-white border border-[#E2E5E9] p-6 space-y-4">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9]">
                 <div className="flex items-center gap-2">
-                  <GitBranch className="w-4 h-4 text-[#C81018]" />
+                  <GitBranch className="w-4 h-4 text-[#E3010B]" />
                   <h2 className="text-base font-semibold text-[#14181F]">{t.syncHistoryTitle}</h2>
                 </div>
                 <button
@@ -619,7 +619,7 @@ export function AssociationPage({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] cursor-pointer"
                 >
                   {t.saveBtn}
                 </button>

@@ -42,23 +42,45 @@ export function normalizeSortKey(fullName: string): string {
     .slice(0, 140);
 }
 
-export function extractNumericMemberNo(raw?: string): number {
+export type MemberGender = 'E' | 'K';
+
+export function inferMemberGenderFromNo(raw?: string): MemberGender {
+  const s = (raw || '').trim().toUpperCase();
+  if (s.startsWith('K') || s.startsWith('W') || s.startsWith('F')) return 'K';
+  return 'E';
+}
+
+export function extractNumericMemberNo(raw?: string, prefix?: MemberGender): number {
   if (!raw) return 0;
-  const match = String(raw).match(/\d+/g);
+  const trimmed = String(raw).trim().toUpperCase();
+  if (prefix) {
+    const startsK = trimmed.startsWith('K') || trimmed.startsWith('W') || trimmed.startsWith('F');
+    const startsE = trimmed.startsWith('E') || trimmed.startsWith('M');
+    if (prefix === 'K' && !startsK) return 0;
+    if (prefix === 'E' && startsK) return 0;
+    if (prefix === 'E' && !startsE && /^\d+$/.test(trimmed)) {
+      const num = parseInt(trimmed, 10);
+      return Number.isFinite(num) && num > 0 ? num : 0;
+    }
+  }
+  const match = trimmed.match(/\d+/g);
   if (!match || match.length === 0) return 0;
   const n = parseInt(match[match.length - 1], 10);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-export function formatMemberNo(num: number): string {
+export function formatMemberNo(num: number, prefix: MemberGender = 'E'): string {
   const safe = Math.max(1, Math.floor(num));
-  return String(safe).padStart(4, '0');
+  return `${prefix}${String(safe).padStart(4, '0')}`;
 }
 
-export function getNextMemberNumber(members: Array<{ memberNo?: string }>): number {
+export function getNextMemberNumber(
+  members: Array<{ memberNo?: string }>,
+  prefix: MemberGender = 'E',
+): number {
   let max = 0;
   for (const m of members) {
-    const n = extractNumericMemberNo(m.memberNo);
+    const n = extractNumericMemberNo(m.memberNo, prefix);
     if (n > max) max = n;
   }
   return max + 1;

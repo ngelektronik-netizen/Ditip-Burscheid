@@ -36,7 +36,7 @@ export function QiblaPage({
           <div className="bg-white border border-[#E2E5E9] rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9]">
               <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[#C81018]" />
+                <Clock className="w-4 h-4 text-[#E3010B]" />
                 <h2 className="text-base font-semibold text-[#14181F]">
                   DITIB {t.prayerTimesTitle} · Burscheid
                 </h2>
@@ -65,7 +65,7 @@ export function QiblaPage({
           {/* Upcoming Religious Days & Nights */}
           <div className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
             <div className="flex items-center gap-2 px-6 py-4 border-b border-[#E2E5E9]">
-              <Calendar className="w-4 h-4 text-[#C81018]" />
+              <Calendar className="w-4 h-4 text-[#E3010B]" />
               <h2 className="text-base font-semibold text-[#14181F]">
                 {lang === 'de'
                   ? 'Religiöse Feiertage & Nächte'
@@ -87,7 +87,7 @@ export function QiblaPage({
                       <p className="font-mono text-xs font-semibold text-[#14181F] tabular-nums" dir="ltr">
                         {formatDateDisplay(item.date, lang)}
                       </p>
-                      <p className={`text-[11px] font-medium ${days <= 7 ? 'text-[#C81018]' : 'text-[#525B68]'}`}>
+                      <p className={`text-[11px] font-medium ${days <= 7 ? 'text-[#E3010B]' : 'text-[#525B68]'}`}>
                         {days === 0
                           ? lang === 'de' ? 'Heute' : lang === 'ar' ? 'اليوم' : 'Bugün'
                           : lang === 'de'

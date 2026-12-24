@@ -22,6 +22,8 @@ import {
   formatMemberNo,
   getInitials,
   getNextMemberNumber,
+  inferMemberGenderFromNo,
+  type MemberGender,
   todayIso,
 } from '../lib/format';
 import {
@@ -90,6 +92,7 @@ export function MembersPage({
   // Form states
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [fullName, setFullName] = useState('');
+  const [gender, setGender] = useState<MemberGender>('E');
   const [memberNo, setMemberNo] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
@@ -161,7 +164,8 @@ export function MembersPage({
   const openNewForm = () => {
     setEditingMember(null);
     setFullName('');
-    setMemberNo(formatMemberNo(getNextMemberNumber(members)));
+    setGender('E');
+    setMemberNo(formatMemberNo(getNextMemberNumber(members, 'E'), 'E'));
     setPhone('');
     setAddress('');
     setBirthDate('');
@@ -176,9 +180,11 @@ export function MembersPage({
   };
 
   const openEditForm = (m: Member) => {
+    const inferred = inferMemberGenderFromNo(m.memberNo);
     setEditingMember(m);
     setFullName(m.fullName);
-    setMemberNo(m.memberNo || '');
+    setGender(inferred);
+    setMemberNo(m.memberNo || formatMemberNo(getNextMemberNumber(members, inferred), inferred));
     setPhone(m.phone || '');
     setAddress(m.address || '');
     setBirthDate(m.birthDate || '');
@@ -190,6 +196,15 @@ export function MembersPage({
     setBiography(m.biography || '');
     setPhotoDraft(memberPhotos[m.id] || null);
     setFormOpen(true);
+  };
+
+  const handleSelectGender = (nextGender: MemberGender) => {
+    setGender(nextGender);
+    if (!editingMember || !editingMember.memberNo?.trim() || inferMemberGenderFromNo(editingMember.memberNo) !== nextGender) {
+      setMemberNo(formatMemberNo(getNextMemberNumber(members, nextGender), nextGender));
+    } else if (editingMember?.memberNo) {
+      setMemberNo(editingMember.memberNo);
+    }
   };
 
   const handlePhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -300,7 +315,7 @@ export function MembersPage({
           <button
             type="button"
             onClick={openNewForm}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             {t.addMemberBtn}
@@ -381,7 +396,7 @@ export function MembersPage({
             <button
               type="button"
               onClick={openNewForm}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#C81018] cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               {t.addMemberBtn}
@@ -431,7 +446,7 @@ export function MembersPage({
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="font-semibold text-[#14181F] group-hover:text-[#C81018] transition-colors truncate">
+                          <div className="font-semibold text-[#14181F] group-hover:text-[#E3010B] transition-colors truncate">
                             {m.fullName}
                           </div>
                           <div className="text-xs text-[#525B68] truncate">
@@ -485,7 +500,7 @@ export function MembersPage({
                             }
                           }}
                           title={t.deleteBtn}
-                          className="p-1.5 text-[#525B68] hover:text-[#C81018] hover:bg-[#FDF2F2] cursor-pointer"
+                          className="p-1.5 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -509,7 +524,7 @@ export function MembersPage({
                 <button
                   type="button"
                   onClick={() => onJumpToTaxPdf(selectedMember.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#C81018] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   {t.generateMemberPdfBtn}
@@ -659,7 +674,7 @@ export function MembersPage({
                         className={`p-3 border text-center transition-colors cursor-pointer ${
                           paid
                             ? 'bg-[#F0FDF4] border-[#15803D]/50 text-[#15803D]'
-                            : 'bg-white border-[#E2E5E9] text-[#525B68] hover:border-[#C81018]/50'
+                            : 'bg-white border-[#E2E5E9] text-[#525B68] hover:border-[#E3010B]/50'
                         }`}
                       >
                         <div className="text-xs font-semibold">{t.monthsShort[mk]}</div>
@@ -711,11 +726,11 @@ export function MembersPage({
         </div>
       )}
 
-      {/* Add / Edit Member Modal */}
+      {/* Add / Edit Member Modal with Sticky Bottom-Right Save (Speichern) Button */}
       {formOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E5E9] w-full max-w-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9]">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9] shrink-0 bg-white">
               <h2 className="text-base font-semibold text-[#14181F]">
                 {editingMember ? t.editMemberBtn : t.addMemberBtn}
               </h2>
@@ -728,14 +743,18 @@ export function MembersPage({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-5">
+            <form
+              id="member-edit-form"
+              onSubmit={handleSubmit}
+              className="p-6 space-y-5 flex-1 overflow-y-auto"
+            >
               {/* Top-left Profile Photo + core identity */}
               <div className="flex flex-col sm:flex-row gap-5 items-start">
                 <div className="space-y-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
-                    className="w-28 h-28 bg-[#F8F9FA] border border-dashed border-[#BFC5CE] hover:border-[#C81018] flex flex-col items-center justify-center overflow-hidden cursor-pointer relative group"
+                    className="w-28 h-28 bg-[#F8F9FA] border border-dashed border-[#BFC5CE] hover:border-[#E3010B] flex flex-col items-center justify-center overflow-hidden cursor-pointer relative group"
                   >
                     {photoDraft ? (
                       <img src={photoDraft} alt="" className="w-full h-full object-cover" />
@@ -759,7 +778,7 @@ export function MembersPage({
                     <button
                       type="button"
                       onClick={() => setPhotoDraft(null)}
-                      className="text-xs text-[#C81018] hover:underline cursor-pointer block"
+                      className="text-xs text-[#E3010B] hover:underline cursor-pointer block"
                     >
                       {t.removePhotoBtn}
                     </button>
@@ -820,12 +839,41 @@ export function MembersPage({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <span className="block text-xs font-medium text-[#525B68] mb-1">
+                    {lang === 'de' ? 'Geschlecht (ID)' : lang === 'ar' ? 'الجنس (الرقم)' : 'Cinsiyet (ID)'}
+                  </span>
+                  <div className="grid grid-cols-2 border border-[#E2E5E9] rounded-xl bg-[#F1F3F6] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectGender('E')}
+                      className={`py-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                        gender === 'E'
+                          ? 'bg-[#0B2D59] text-white shadow-xs'
+                          : 'text-[#525B68] hover:text-[#14181F]'
+                      }`}
+                    >
+                      {lang === 'de' ? 'Mann (E)' : lang === 'ar' ? 'رجل (E)' : 'Erkek (E)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectGender('K')}
+                      className={`py-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                        gender === 'K'
+                          ? 'bg-[#E3010B] text-white shadow-xs'
+                          : 'text-[#525B68] hover:text-[#14181F]'
+                      }`}
+                    >
+                      {lang === 'de' ? 'Frau (K)' : lang === 'ar' ? 'امرأة (K)' : 'Kadın (K)'}
+                    </button>
+                  </div>
+                </div>
                 <div>
                   <label className="block text-xs font-medium text-[#525B68] mb-1">
                     {t.memberNoLabel}{' '}
                     <span className="text-[11px] font-normal text-[#0B2D59]">
-                      ({lang === 'de' ? 'automatisch' : lang === 'ar' ? 'تلقائي' : 'otomatik'})
+                      ({lang === 'de' ? 'auto' : lang === 'ar' ? 'تلقائي' : 'otomatik'})
                     </span>
                   </label>
                   <input
@@ -833,7 +881,7 @@ export function MembersPage({
                     maxLength={40}
                     value={memberNo}
                     onChange={(e) => setMemberNo(e.target.value)}
-                    placeholder={formatMemberNo(getNextMemberNumber(members))}
+                    placeholder={formatMemberNo(getNextMemberNumber(members, gender), gender)}
                     className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-[#F8F9FA] text-[#0B2D59] font-semibold font-mono tabular-nums"
                   />
                 </div>
@@ -846,7 +894,7 @@ export function MembersPage({
                     maxLength={160}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] bg-white text-[#14181F]"
+                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
                     dir="ltr"
                   />
                 </div>
@@ -857,7 +905,7 @@ export function MembersPage({
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value as MemberStatus)}
-                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] bg-white text-[#14181F]"
+                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
                   >
                     <option value="active">{t.statusActive}</option>
                     <option value="family">{t.statusFamily}</option>
@@ -958,23 +1006,26 @@ export function MembersPage({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E5E9]">
-                <button
-                  type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-[#14181F] border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
-                >
-                  {t.cancelBtn}
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] rounded-xl disabled:opacity-60 cursor-pointer"
-                >
-                  {submitting ? t.savingBtn : t.saveBtn}
-                </button>
-              </div>
             </form>
+
+            {/* Always-visible Sticky Bottom-Right Footer with Speichern Button */}
+            <div className="shrink-0 flex justify-end gap-2 px-6 py-3.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="px-4 py-2 text-sm font-medium text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
+              >
+                {t.cancelBtn}
+              </button>
+              <button
+                type="submit"
+                form="member-edit-form"
+                disabled={submitting}
+                className="px-5 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
+              >
+                {submitting ? t.savingBtn : t.saveBtn}
+              </button>
+            </div>
           </div>
         </div>
       )}

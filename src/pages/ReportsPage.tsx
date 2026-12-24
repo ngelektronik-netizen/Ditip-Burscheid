@@ -487,7 +487,7 @@ export function ReportsPage({
                     <button
                       type="button"
                       onClick={handleClearSignature}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-[#C81018] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-[#E3010B] hover:underline cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                       {lang === 'de' ? 'Entfernen' : lang === 'ar' ? 'إزالة' : 'Kaldır'}
@@ -536,114 +536,120 @@ export function ReportsPage({
             )}
           </div>
 
-          {/* Live WYSIWYG Preview matching the user's attached certificate template */}
+          {/* Live WYSIWYG Preview formatted in DIN A4 Hochformat (210 x 297 mm) */}
           <article
             dir="ltr"
-            className="bg-white border border-[#CFD5DE] shadow-sm rounded-md p-6 sm:p-10 md:p-12 max-w-[960px] mx-auto text-[#14181F] print:border-0 print:shadow-none print:p-6"
+            className="bg-white border border-[#CFD5DE] shadow-sm rounded-md p-8 sm:p-12 md:p-14 max-w-[740px] min-h-[960px] flex flex-col justify-between mx-auto text-[#14181F] print:border-0 print:shadow-none print:p-6 print:min-h-0"
             style={{ fontFamily: 'Georgia, "Times New Roman", Times, serif' }}
           >
-            {/* Header: Blue mosque silhouette + Navy serif title + address */}
-            <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 pb-4 border-b-[3px] border-[#0B2D59]">
-              <img
-                src="/assets/ditib-mosque-header.png"
-                alt="DITIB Burscheid"
-                className="h-20 sm:h-24 w-auto object-contain shrink-0"
-              />
-              <div className="text-center flex-1">
-                <h2 className="text-xl sm:text-2xl md:text-[27px] font-bold text-[#0B2D59] leading-tight tracking-tight">
-                  {publicConfig.legalName || 'DITIB – Türkisch Islamischer Kultur Verein e. V.'}
-                </h2>
-                <p className="text-sm sm:text-lg text-[#14181F] mt-1.5">
-                  {publicConfig.street || 'Massiefen 1'}, {publicConfig.postalCity || '51399 Burscheid'} · Telefon:{' '}
-                  {publicConfig.phone || '02174 63646'}
+            <div>
+              {/* Header: Blue mosque silhouette + Navy serif title + address */}
+              <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5 pb-4 border-b-[3px] border-[#0B2D59]">
+                <img
+                  src="/assets/ditib-mosque-header.png"
+                  alt="DITIB Burscheid"
+                  className="h-20 w-auto object-contain shrink-0"
+                />
+                <div className="text-center flex-1">
+                  <h2 className="text-lg sm:text-xl font-bold text-[#0B2D59] leading-tight tracking-tight">
+                    {publicConfig.legalName || 'DITIB – Türkisch Islamischer Kultur Verein e. V.'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#14181F] mt-1.5">
+                    {publicConfig.street || 'Massiefen 1'}, {publicConfig.postalCity || '51399 Burscheid'} · Telefon:{' '}
+                    {publicConfig.phone || '02174 63646'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Title */}
+              <div className="text-center mt-14 mb-14">
+                <h3 className="text-2xl sm:text-3xl font-bold text-[#0F1216] tracking-tight">
+                  Bescheinigung über Mitgliedsbeitrag
+                </h3>
+                <p className="text-lg sm:text-xl font-bold text-[#0F1216] mt-1.5">
+                  für das Finanzamt
+                </p>
+              </div>
+
+              {/* Body text with clean underlines */}
+              <div className="space-y-6 text-base sm:text-lg leading-relaxed text-[#14181F]">
+                <p>Hiermit wird bestätigt, dass der/die</p>
+
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <strong className="font-bold whitespace-nowrap">{salutation}</strong>
+                  <div className="flex-1 min-w-[200px] border-b-[1.5px] border-[#14181F] px-3 pb-0.5 font-bold text-lg sm:text-xl">
+                    {selectedMember ? selectedMember.fullName : '\u00A0'}
+                  </div>
+                </div>
+                {includeMemberId && selectedMember?.memberNo && (
+                  <p className="text-xs text-[#525B68] font-mono -mt-4">
+                    Mitglieds-ID: {selectedMember.memberNo}
+                  </p>
+                )}
+
+                <p className="leading-[2.2] pt-2">
+                  Mitglied unseres Vereins ist und im Jahr{' '}
+                  <span className="inline-block min-w-[76px] text-center border-b-[1.5px] border-[#14181F] font-bold px-2 leading-tight">
+                    {year}
+                  </span>{' '}
+                  einen Mitgliedsbeitrag in Höhe von{' '}
+                  <span className="inline-block min-w-[118px] text-center border-b-[1.5px] border-[#14181F] font-bold px-3 leading-tight tabular-nums">
+                    {selectedMember
+                      ? new Intl.NumberFormat('de-DE', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        }).format(effectiveCertAmount)
+                      : '\u00A0'}
+                  </span>{' '}
+                  € geleistet hat.
+                </p>
+
+                <p className="pt-4">
+                  Der Mitgliedsbeitrag ist nach § 10b Abs. 1 EStG als Sonderausgabe steuerlich absetzbar.
                 </p>
               </div>
             </div>
 
-            {/* Title */}
-            <div className="text-center mt-8 sm:mt-10 mb-8 sm:mb-10">
-              <h3 className="text-2xl sm:text-4xl font-bold text-[#0F1216] tracking-tight">
-                Bescheinigung über Mitgliedsbeitrag
-              </h3>
-              <p className="text-lg sm:text-2xl font-bold text-[#0F1216] mt-1">
-                für das Finanzamt
-              </p>
-            </div>
-
-            {/* Body text with clean underlines */}
-            <div className="space-y-4 text-base sm:text-xl leading-relaxed text-[#14181F]">
-              <p>Hiermit wird bestätigt, dass der/die</p>
-
-              <div className="flex flex-wrap items-baseline gap-2.5">
-                <strong className="font-bold whitespace-nowrap">{salutation}</strong>
-                <div className="flex-1 min-w-[200px] border-b-[1.5px] border-[#14181F] px-3 pb-0.5 font-bold text-lg sm:text-2xl">
-                  {selectedMember ? selectedMember.fullName : '\u00A0'}
-                </div>
-                {includeMemberId && selectedMember?.memberNo && (
-                  <span className="text-xs sm:text-sm text-[#525B68] font-mono whitespace-nowrap">
-                    (ID: #{selectedMember.memberNo})
-                  </span>
-                )}
-              </div>
-
-              <p className="leading-[2.1]">
-                Mitglied unseres Vereins ist und im Jahr{' '}
-                <span className="inline-block min-w-[82px] text-center border-b-[1.5px] border-[#14181F] font-bold px-2 leading-tight">
-                  {year}
-                </span>{' '}
-                einen Mitgliedsbeitrag in Höhe von{' '}
-                <span className="inline-block min-w-[125px] text-center border-b-[1.5px] border-[#14181F] font-bold px-3 leading-tight tabular-nums">
-                  {selectedMember
-                    ? new Intl.NumberFormat('de-DE', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      }).format(effectiveCertAmount)
-                    : '\u00A0'}
-                </span>{' '}
-                € geleistet hat.
-              </p>
-
-              <p className="pt-2">
-                Der Mitgliedsbeitrag ist nach § 10b Abs. 1 EStG als Sonderausgabe steuerlich absetzbar.
-              </p>
-            </div>
-
             {/* Footer: Date | Signature | Blue Circular Stamp */}
-            <div className="mt-12 sm:mt-16 grid grid-cols-1 sm:grid-cols-3 items-end gap-6">
-              <div className="text-base sm:text-lg text-[#14181F] pb-5">
+            <div className="mt-16 pt-8 space-y-6">
+              <div className="text-base text-[#14181F]">
                 {((publicConfig.postalCity || 'Burscheid').replace(/^\d+\s*/, '').trim() || 'Burscheid')}, den{' '}
                 {formatDateDisplay(issueDate, 'de')}
               </div>
 
-              <div className="text-center">
-                <div className="h-16 sm:h-20 flex items-end justify-center pb-1">
-                  {signatureDataUrl ? (
-                    <img
-                      src={signatureDataUrl}
-                      alt=""
-                      className="max-h-16 sm:max-h-20 w-auto object-contain"
-                    />
-                  ) : null}
-                </div>
-                <div className="border-t-[1.5px] border-[#14181F] pt-1.5">
-                  <div className="text-base sm:text-lg font-bold text-[#14181F]">
-                    {chairmanName || 'Nihat Gökler'}
+              <div className="flex flex-col sm:flex-row items-center sm:items-end justify-between gap-8">
+                <div className="text-center w-64">
+                  <div className="h-16 flex items-end justify-center pb-1">
+                    {signatureDataUrl ? (
+                      <img
+                        src={signatureDataUrl}
+                        alt=""
+                        className="max-h-16 w-auto object-contain"
+                      />
+                    ) : null}
                   </div>
-                  <div className="text-sm sm:text-base text-[#14181F]">
-                    {chairmanTitle || '(1. Vorsitzender)'}
+                  <div className="border-t-[1.5px] border-[#14181F] pt-1.5">
+                    <div className="text-base font-bold text-[#14181F]">
+                      {chairmanName || 'Nihat Gökler'}
+                    </div>
+                    <div className="text-sm text-[#14181F]">
+                      {chairmanTitle || '(1. Vorsitzender)'}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex justify-center sm:justify-end">
                 {includeStamp && (
                   <img
                     src="/assets/ditib-burscheid-stamp.png"
                     alt="DITIB Burscheid Stamp"
-                    className="h-28 w-28 sm:h-36 sm:w-36 object-contain select-none"
+                    className="h-32 w-32 sm:h-36 sm:w-36 object-contain select-none"
                   />
                 )}
               </div>
+
+              <p className="text-[11px] text-center text-[#6B7280] pt-6 border-t border-[#E5E7EB]">
+                {publicConfig.legalName} · {publicConfig.street}, {publicConfig.postalCity} · Tel.: {publicConfig.phone}
+              </p>
             </div>
           </article>
         </div>
@@ -676,7 +682,7 @@ export function ReportsPage({
                 type="button"
                 onClick={handleGenerateMemberPdf}
                 disabled={!selectedMember || busy}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] disabled:opacity-50 cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 {t.generateMemberPdfBtn}
@@ -687,7 +693,7 @@ export function ReportsPage({
           {selectedMember && memberTaxData && (
             <article className="bg-white border border-[#E2E5E9] p-6 sm:p-10 space-y-6 max-w-4xl">
               {/* Official Preview Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b-2 border-[#C81018]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b-2 border-[#E3010B]">
                 <div className="flex items-center gap-4">
                   <img
                     src="/assets/ditib-logo.png"
@@ -755,7 +761,7 @@ export function ReportsPage({
                 </div>
                 <div className="bg-[#FDF2F2] p-4">
                   <p className="text-xs text-[#525B68]">{t.memberGrandTotal}</p>
-                  <p className="font-mono text-xl font-semibold text-[#C81018] mt-1 tabular-nums">
+                  <p className="font-mono text-xl font-semibold text-[#E3010B] mt-1 tabular-nums">
                     {formatCurrency(memberTaxData.grandTotal, lang)}
                   </p>
                   <p className="text-[11px] text-[#525B68] mt-1">
@@ -828,7 +834,7 @@ export function ReportsPage({
                 type="button"
                 onClick={handleGenerateSteuerPdf}
                 disabled={busy}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#C81018] hover:bg-[#A10D13] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] disabled:opacity-60 cursor-pointer"
               >
                 <FileDown className="w-4 h-4" />
                 {t.generateSteuerPdfBtn}
@@ -927,7 +933,7 @@ export function ReportsPage({
               type="button"
               onClick={handleGenerateBundle}
               disabled={periodReceipts.length === 0 || busy}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#C81018] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] disabled:opacity-50 cursor-pointer"
             >
               <Download className="w-4 h-4" />
               {t.generateBundlePdfBtn}

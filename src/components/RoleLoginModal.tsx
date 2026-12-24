@@ -266,13 +266,13 @@ export function RoleLoginModal({
                   onClick={() => setSelectedRole(item.key)}
                   className={`p-3 rounded-xl border text-start flex items-start gap-2.5 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#FDF2F2] border-[#C81018] text-[#14181F]'
+                      ? 'bg-[#FDF2F2] border-[#E3010B] text-[#14181F]'
                       : 'bg-[#F8F9FA] border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6]'
                   }`}
                 >
                   <div
                     className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                      active ? 'bg-[#C81018] text-white' : 'bg-white border border-[#E2E5E9] text-[#525B68]'
+                      active ? 'bg-[#E3010B] text-white' : 'bg-white border border-[#E2E5E9] text-[#525B68]'
                     }`}
                   >
                     <Icon className="w-4 h-4" />
@@ -289,7 +289,7 @@ export function RoleLoginModal({
           </div>
 
           {displayedError && (
-            <div className="rounded-xl bg-[#FDF2F2] border border-[#C81018]/40 px-4 py-3 text-xs text-[#A10D13]">
+            <div className="rounded-xl bg-[#FDF2F2] border border-[#E3010B]/40 px-4 py-3 text-xs text-[#B80009]">
               {displayedError}
             </div>
           )}
@@ -426,7 +426,7 @@ export function RoleLoginModal({
                         type="checkbox"
                         checked={rememberMe}
                         onChange={(e) => setRememberMe(e.target.checked)}
-                        className="w-4 h-4 accent-[#C81018] rounded cursor-pointer"
+                        className="w-4 h-4 accent-[#E3010B] rounded cursor-pointer"
                       />
                       <span>
                         {lang === 'de' ? 'Angemeldet bleiben' : lang === 'ar' ? 'تذكرني' : 'Beni hatırla'}
@@ -440,7 +440,7 @@ export function RoleLoginModal({
                           setMode('forgot');
                           setLocalMsg(null);
                         }}
-                        className="text-xs font-semibold text-[#C81018] hover:underline cursor-pointer"
+                        className="text-xs font-semibold text-[#E3010B] hover:underline cursor-pointer"
                       >
                         {lang === 'de'
                           ? 'Passwort vergessen?'
@@ -456,7 +456,7 @@ export function RoleLoginModal({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#C81018] rounded-xl cursor-pointer disabled:opacity-60"
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] rounded-xl cursor-pointer disabled:opacity-60"
                   >
                     {mode === 'forgot' ? (
                       <>
@@ -506,7 +506,7 @@ export function RoleLoginModal({
                   <p className="font-semibold text-[#14181F]">{user.email}</p>
                   <p className="text-[#525B68] mt-0.5">
                     {lang === 'de' ? 'Aktive Rolle' : lang === 'ar' ? 'الدور الحالي' : 'Aktif Rol'}:{' '}
-                    <strong className="text-[#C81018] uppercase">{currentRole}</strong>
+                    <strong className="text-[#E3010B] uppercase">{currentRole}</strong>
                   </p>
                 </div>
                 <button

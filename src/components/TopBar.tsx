@@ -123,8 +123,8 @@ export function TopBar({
             title={lang === 'de' ? 'Farbpalette (klicken & Bereich wählen)' : lang === 'ar' ? 'لوحة الألوان' : 'Renk Paleti (tıklayıp alan seçin)'}
             className={`w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 cursor-pointer ${
               palettePickMode
-                ? 'bg-[#C81018] text-white border-[#C81018]'
-                : 'text-[#14181F] bg-white border-[#E2E5E9] hover:border-[#C81018] hover:text-[#C81018]'
+                ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                : 'text-[#14181F] bg-white border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B]'
             }`}
           >
             <Palette className="w-4 h-4" />
@@ -150,8 +150,8 @@ export function TopBar({
             title={`${t.saveBtn} + ${t.githubSyncLabel}`}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
               hasUnsavedChanges
-                ? 'bg-[#C81018] hover:bg-[#A10D13]'
-                : 'bg-[#14181F] hover:bg-[#C81018]'
+                ? 'bg-[#E3010B] hover:bg-[#B80009]'
+                : 'bg-[#14181F] hover:bg-[#E3010B]'
             }`}
           >
             <Save className="w-3.5 h-3.5" />
@@ -164,7 +164,7 @@ export function TopBar({
             onClick={onOpenLoginModal}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <LogIn className="w-3.5 h-3.5 text-[#C81018]" />
+            <LogIn className="w-3.5 h-3.5 text-[#E3010B]" />
             <span>{user ? ROLE_LABELS[lang][currentRole] : ROLE_LABELS[lang].guest}</span>
           </button>
 
@@ -174,7 +174,7 @@ export function TopBar({
               onClick={onSignOut}
               title={t.signOutBtn}
               aria-label={t.signOutBtn}
-              className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-full text-[#525B68] border border-[#E2E5E9] hover:text-[#C81018] hover:bg-[#FDF2F2] transition-colors shrink-0 cursor-pointer"
+              className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-full text-[#525B68] border border-[#E2E5E9] hover:text-[#E3010B] hover:bg-[#FDF2F2] transition-colors shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>

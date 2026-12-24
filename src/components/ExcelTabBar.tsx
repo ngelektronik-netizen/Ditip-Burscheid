@@ -72,7 +72,7 @@ export function ExcelTabBar({
                   } ${
                     !hasCustomBg
                       ? isActive
-                        ? 'bg-white text-[#C81018]'
+                        ? 'bg-white text-[#E3010B]'
                         : 'bg-[#DFE4EC] text-[#374151] hover:bg-[#E9EDF3]'
                       : ''
                   } ${
@@ -81,7 +81,7 @@ export function ExcelTabBar({
                         ? 'border-[#CFD5DE] border-b-white'
                         : 'border-[#C5CCD6] border-b-[#CFD5DE]'
                       : ''
-                  } ${palettePickMode ? 'ring-1 ring-dashed ring-[#C81018]/60' : ''}`}
+                  } ${palettePickMode ? 'ring-1 ring-dashed ring-[#E3010B]/60' : ''}`}
                 >
                   {tab.locked && <Lock className="w-3 h-3 opacity-70 shrink-0" />}
                   <span>{tab.label}</span>
@@ -101,8 +101,8 @@ export function ExcelTabBar({
             aria-pressed={palettePickMode}
             className={`w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
               palettePickMode
-                ? 'bg-[#C81018] text-white border-[#C81018] shadow-sm'
-                : 'bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#C81018] hover:text-[#C81018]'
+                ? 'bg-[#E3010B] text-white border-[#E3010B] shadow-sm'
+                : 'bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B]'
             }`}
           >
             <Palette className="w-4 h-4" />

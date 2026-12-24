@@ -6,9 +6,9 @@
   --font-sans: "Public Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-ditib-red: #C81018;
-  --color-ditib-red-dark: #A10D13;
-  --color-ditib-red-soft: #FDF2F2;
+  --color-ditib-red: #E3010B;
+  --color-ditib-red-dark: #B80009;
+  --color-ditib-red-soft: #FEF2F2;
   --color-ink: #14181F;
   --color-ink-muted: #525B68;
   --color-canvas: #F8F9FA;
@@ -73,13 +73,13 @@
 .palette-pick-mode [data-sheet-page] h1:hover,
 .palette-pick-mode [data-sheet-page] button:hover,
 .palette-pick-mode [data-excel-tab]:hover {
-  outline: 2px dashed #C81018 !important;
+  outline: 2px dashed #E3010B !important;
   outline-offset: 2px;
   cursor: crosshair !important;
 }
 
 .palette-pick-mode [data-sheet-page]:hover {
-  outline: 2px dashed #C8101844;
+  outline: 2px dashed #E3010B44;
   outline-offset: -2px;
 }
 
@@ -88,6 +88,11 @@
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
 }
 
 @media print {
