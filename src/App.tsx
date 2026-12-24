@@ -1,0 +1,1892 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { CheckCircle2, Info, X } from 'lucide-react';
+import { BoardLoginCard } from './components/BoardLoginCard';
+import type { ImportedMemberDraft } from './components/ExcelImportModal';
+import { ExcelTabBar, type ExcelTabItem } from './components/ExcelTabBar';
+import { PaletteDrawer } from './components/PaletteDrawer';
+import { RoleLoginModal } from './components/RoleLoginModal';
+import { TopBar } from './components/TopBar';
+import { TRANSLATIONS } from './i18n';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  makeSafeId,
+  isOwnerAdminEmail,
+  OperationType,
+  registerWithEmail,
+  resendVerificationEmail,
+  sendResetPasswordEmail,
+  signInWithEmail,
+  signInWithGoogle,
+  signOutUser,
+  testConnection,
+} from './lib/firebase';
+import { formatMemberNo, getNextMemberNumber, normalizeSortKey, triggerFileDownload } from './lib/format';
+import {
+  fetchDitibBurscheidPrayerTimes,
+  getUpcomingReligiousDays,
+} from './lib/islamic';
+import { generateReceiptPdf } from './lib/pdf';
+import {
+  DEFAULT_PRIVATE_CONFIG,
+  DEFAULT_PUBLIC_CONFIG,
+  SAMPLE_PUBLIC_ANNOUNCEMENTS,
+  SAMPLE_PUBLIC_EVENTS,
+} from './lib/seedData';
+import {
+  type AppThemeMap,
+  type AreaStyleConfig,
+  getAreaInlineStyle,
+  loadLocalTheme,
+  saveLocalTheme,
+  type ThemeAreaKey,
+} from './lib/theme';
+import { AccessControlPage } from './pages/AccessControlPage';
+import { AssociationPage } from './pages/AssociationPage';
+import { BoardPage } from './pages/BoardPage';
+import { HomePage } from './pages/HomePage';
+import { KassePage } from './pages/KassePage';
+import { MembersPage } from './pages/MembersPage';
+import { QiblaPage } from './pages/QiblaPage';
+import { ReportsPage } from './pages/ReportsPage';
+import type {
+  AccessRequest,
+  AdminUserRecord,
+  Announcement,
+  AppRole,
+  CashTransaction,
+  CommunityEvent,
+  GitHubSyncStatus,
+  Language,
+  Member,
+  MemberYearPayment,
+  MonthKey,
+  NavTab,
+  PaymentMethod,
+  PermissionPage,
+  PrayerTimes,
+  PrivateConfig,
+  PublicConfig,
+  ReceiptRecord,
+  SyncLog,
+} from './types';
+
+interface ToastMessage {
+  id: number;
+  text: string;
+  tone: 'success' | 'info' | 'error';
+}
+
+export default function App() {
+  const [lang, setLang] = useState<Language>(() => {
+    const saved = localStorage.getItem('ditib_lang');
+    return saved === 'de' || saved === 'ar' || saved === 'tr' ? saved : 'tr';
+  });
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [year, setYear] = useState<number>(new Date().getFullYear());
+  const [years, setYears] = useState<number[]>(() => {
+    const base = Array.from({ length: 14 }, (_, i) => 2014 + i); // 2014..2027
+    try {
+      const saved = JSON.parse(localStorage.getItem('ditib_years_v1') || '[]');
+      if (Array.isArray(saved)) {
+        const merged = Array.from(
+          new Set([...base, ...saved.filter((n) => typeof n === 'number' && n >= 2000 && n <= 2100)]),
+        ).sort((a, b) => a - b);
+        return merged;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return base;
+  });
+  const handleAddYear = useCallback((newYear: number) => {
+    if (!Number.isFinite(newYear) || newYear < 2000 || newYear > 2100) return;
+    setYears((prev) => {
+      if (prev.includes(newYear)) return prev;
+      const next = [...prev, newYear].sort((a, b) => a - b);
+      try {
+        localStorage.setItem('ditib_years_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+  const [taxPreselectMemberId, setTaxPreselectMemberId] = useState<string | null>(null);
+
+  // Per-page Color Palette theme map & interactive click-to-pick mode
+  const [themeMap, setThemeMap] = useState<AppThemeMap>(() => loadLocalTheme());
+  const [palettePage, setPalettePage] = useState<NavTab | null>(null);
+  const [paletteSelectedArea, setPaletteSelectedArea] = useState<ThemeAreaKey>('tab');
+  const [palettePickMode, setPalettePickMode] = useState(false);
+
+  // Auth & RBAC state
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [currentRole, setCurrentRole] = useState<AppRole>('guest');
+  const [myAccessRequest, setMyAccessRequest] = useState<AccessRequest | null>(null);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // Admin management lists
+  const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
+  const [staffAdmins, setStaffAdmins] = useState<AdminUserRecord[]>([]);
+
+  // Public data & Islamic schedule
+  const [publicConfig, setPublicConfig] = useState<PublicConfig>(DEFAULT_PUBLIC_CONFIG);
+  const [livePrayerTimes, setLivePrayerTimes] = useState<PrayerTimes>(DEFAULT_PUBLIC_CONFIG.prayerTimes);
+  const [prayerSource, setPrayerSource] = useState<'diyanet' | 'manual'>('manual');
+  const [hijriDate, setHijriDate] = useState<string | undefined>(undefined);
+  const [announcements, setAnnouncements] = useState<Announcement[]>(SAMPLE_PUBLIC_ANNOUNCEMENTS);
+  const [events, setEvents] = useState<CommunityEvent[]>(SAMPLE_PUBLIC_EVENTS);
+
+  const religiousDays = useMemo(() => getUpcomingReligiousDays(370), []);
+
+  // Private admin data
+  const [privateConfig, setPrivateConfig] = useState<PrivateConfig>(DEFAULT_PRIVATE_CONFIG);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [memberPhotos, setMemberPhotos] = useState<Record<string, string>>({});
+  const [yearPayments, setYearPayments] = useState<Record<string, MemberYearPayment>>({});
+  const [transactions, setTransactions] = useState<CashTransaction[]>([]);
+  const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
+  const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
+  const [githubStatus, setGithubStatus] = useState<GitHubSyncStatus>({
+    configured: false,
+    repo: null,
+    branch: null,
+  });
+
+  // UI states
+  const [isSaving, setIsSaving] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const t = TRANSLATIONS[lang];
+
+  const isSuperAdmin = currentRole === 'developer' || currentRole === 'admin';
+  const isManagerOrAbove = isSuperAdmin || currentRole === 'manager';
+  const isTreasurerOrAbove = isSuperAdmin || currentRole === 'treasurer';
+  const isStaff = isManagerOrAbove || isTreasurerOrAbove;
+
+  const canViewPage = useCallback(
+    (page: NavTab): boolean => {
+      if (page === 'home' || page === 'board' || page === 'qibla' || page === 'association') {
+        return true;
+      }
+      if (page === 'access') return isSuperAdmin;
+      if (isStaff) {
+        if (currentRole === 'manager' && (page === 'kasse' || page === 'reports')) return false;
+        return true;
+      }
+      if (currentRole === 'member' && myAccessRequest?.status === 'approved') {
+        return myAccessRequest.allowedPages.includes(page as PermissionPage);
+      }
+      return false;
+    },
+    [currentRole, isStaff, isSuperAdmin, myAccessRequest],
+  );
+
+  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
+    const id = Date.now();
+    setToast({ id, text, tone });
+    setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, 4500);
+  }, []);
+
+  // Language + RTL wiring
+  useEffect(() => {
+    localStorage.setItem('ditib_lang', lang);
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [lang]);
+
+  // Body class & Esc shortcut for click-to-pick Palette Mode
+  useEffect(() => {
+    document.body.classList.toggle('palette-pick-mode', palettePickMode);
+    if (!palettePickMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPalettePickMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.classList.remove('palette-pick-mode');
+    };
+  }, [palettePickMode]);
+
+  // Startup connection validation & GitHub status
+  useEffect(() => {
+    testConnection();
+    fetch('/api/github-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.configured === 'boolean') {
+          setGithubStatus({
+            configured: data.configured,
+            repo: data.repo || null,
+            branch: data.branch || null,
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Fetch live DITIB/Diyanet prayer times for Burscheid
+  useEffect(() => {
+    fetchDitibBurscheidPrayerTimes(publicConfig.prayerTimes).then((res) => {
+      setLivePrayerTimes(res.times);
+      setPrayerSource(res.source);
+      setHijriDate(res.hijriDate);
+    });
+  }, [publicConfig.prayerTimes]);
+
+  // Auth listener resolving all 5 roles
+  const resolveUserRole = useCallback(async (u: User | null) => {
+    if (!u || !u.emailVerified) {
+      setCurrentRole('guest');
+      setMyAccessRequest(null);
+      return;
+    }
+
+    if (isOwnerAdminEmail(u.email)) {
+      setCurrentRole('developer');
+      setMyAccessRequest(null);
+      return;
+    }
+
+    try {
+      const admSnap = await getDoc(doc(db, 'admins', u.uid));
+      if (admSnap.exists()) {
+        const role = (admSnap.data() as AdminUserRecord).role;
+        if (role === 'developer') setCurrentRole('developer');
+        else if (role === 'admin') setCurrentRole('admin');
+        else if (role === 'treasurer' || role === 'kassa') setCurrentRole('treasurer');
+        else setCurrentRole('manager');
+        setMyAccessRequest(null);
+        return;
+      }
+    } catch {
+      // Not a staff admin
+    }
+
+    try {
+      const reqSnap = await getDoc(doc(db, 'accessRequests', u.uid));
+      if (reqSnap.exists()) {
+        const req = { id: reqSnap.id, ...(reqSnap.data() as Omit<AccessRequest, 'id'>) };
+        setMyAccessRequest(req);
+        if (req.status === 'approved') {
+          setCurrentRole('member');
+          return;
+        }
+      } else {
+        setMyAccessRequest(null);
+      }
+    } catch {
+      setMyAccessRequest(null);
+    }
+
+    setCurrentRole('guest');
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      await resolveUserRole(u);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, [resolveUserRole]);
+
+  // Load public data + cloud theme
+  const loadPublicData = useCallback(async () => {
+    try {
+      const cfgSnap = await getDoc(doc(db, 'publicConfig', 'main'));
+      if (cfgSnap.exists()) {
+        const d = cfgSnap.data() as PublicConfig;
+        setPublicConfig({
+          ...DEFAULT_PUBLIC_CONFIG,
+          ...d,
+          prayerTimes: { ...DEFAULT_PUBLIC_CONFIG.prayerTimes, ...(d.prayerTimes || {}) },
+        });
+      }
+    } catch {
+      // Keep defaults
+    }
+
+    try {
+      const thSnap = await getDoc(doc(db, 'themeConfig', 'main'));
+      if (thSnap.exists()) {
+        const pages = (thSnap.data() as { pages?: AppThemeMap }).pages;
+        if (pages && typeof pages === 'object') {
+          setThemeMap(pages);
+          saveLocalTheme(pages);
+        }
+      }
+    } catch {
+      // Keep local theme
+    }
+
+    try {
+      const annQ = query(
+        collection(db, 'announcements'),
+        where('category', 'in', ['news', 'event', 'prayer', 'kermes', 'youth', 'urgent']),
+        limit(100),
+      );
+      const annSnap = await getDocs(annQ);
+      if (!annSnap.empty) {
+        setAnnouncements(
+          annSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) })),
+        );
+      }
+    } catch {
+      // Fallback
+    }
+
+    try {
+      const evtQ = query(
+        collection(db, 'events'),
+        where('category', 'in', ['religious', 'kermes', 'youth', 'women', 'meeting', 'education']),
+        limit(100),
+      );
+      const evtSnap = await getDocs(evtQ);
+      if (!evtSnap.empty) {
+        setEvents(
+          evtSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityEvent, 'id'>) })),
+        );
+      }
+    } catch {
+      // Fallback
+    }
+  }, []);
+
+  // Load private data gated by exact role/approved pages
+  const loadPrivateData = useCallback(
+    async (targetYear: number) => {
+      if (!auth.currentUser) return;
+
+      const allowMembers = isStaff || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('members'));
+      const allowKasse = isTreasurerOrAbove || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('kasse'));
+      const allowReports = isTreasurerOrAbove || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('reports'));
+
+      if (isStaff || allowReports) {
+        try {
+          const privSnap = await getDoc(doc(db, 'privateConfig', 'tax'));
+          if (privSnap.exists()) {
+            setPrivateConfig({ ...DEFAULT_PRIVATE_CONFIG, ...(privSnap.data() as PrivateConfig) });
+          }
+        } catch {
+          // Skip if denied
+        }
+      }
+
+      if (allowMembers || allowReports) {
+        try {
+          const mSnap = await getDocs(query(collection(db, 'members'), limit(1500)));
+          setMembers(mSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Member, 'id'>) })));
+        } catch (err) {
+          if (isStaff) handleFirestoreError(err, OperationType.LIST, 'members');
+        }
+
+        try {
+          const paySnap = await getDocs(
+            query(collection(db, 'memberPayments'), where('year', '==', targetYear), limit(500)),
+          );
+          const payMap: Record<string, MemberYearPayment> = {};
+          paySnap.docs.forEach((d) => {
+            const data = d.data() as Omit<MemberYearPayment, 'id'>;
+            payMap[data.memberId] = { id: d.id, ...data };
+          });
+          setYearPayments(payMap);
+        } catch {
+          // Skip if denied
+        }
+      }
+
+      if (allowMembers) {
+        try {
+          const photoSnap = await getDocs(query(collection(db, 'memberPhotos'), limit(500)));
+          const photos: Record<string, string> = {};
+          photoSnap.docs.forEach((d) => {
+            const data = d.data() as { memberId?: string; dataUrl?: string };
+            if (data.dataUrl) photos[data.memberId || d.id] = data.dataUrl;
+          });
+          setMemberPhotos(photos);
+        } catch {
+          // Skip
+        }
+      }
+
+      if (allowKasse || allowReports) {
+        try {
+          const txSnap = await getDocs(query(collection(db, 'transactions'), limit(1000)));
+          setTransactions(
+            txSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CashTransaction, 'id'>) })),
+          );
+        } catch (err) {
+          if (isTreasurerOrAbove) handleFirestoreError(err, OperationType.LIST, 'transactions');
+        }
+
+        try {
+          const recSnap = await getDocs(query(collection(db, 'receipts'), limit(300)));
+          setReceipts(
+            recSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReceiptRecord, 'id'>) })),
+          );
+        } catch {
+          // Skip
+        }
+      }
+
+      if (isSuperAdmin) {
+        try {
+          const reqSnap = await getDocs(query(collection(db, 'accessRequests'), limit(200)));
+          setAccessRequests(
+            reqSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AccessRequest, 'id'>) })),
+          );
+        } catch {
+          // Skip
+        }
+        try {
+          const admSnap = await getDocs(query(collection(db, 'admins'), limit(100)));
+          setStaffAdmins(admSnap.docs.map((d) => d.data() as AdminUserRecord));
+        } catch {
+          // Skip
+        }
+        try {
+          const logSnap = await getDocs(query(collection(db, 'syncLogs'), limit(30)));
+          setSyncLogs(
+            logSnap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<SyncLog, 'id'>) }))
+              .reverse(),
+          );
+        } catch {
+          // Skip
+        }
+      }
+    },
+    [currentRole, isStaff, isSuperAdmin, isTreasurerOrAbove, myAccessRequest],
+  );
+
+  useEffect(() => {
+    loadPublicData();
+  }, [loadPublicData]);
+
+  useEffect(() => {
+    if (authReady && (isStaff || currentRole === 'member')) {
+      loadPrivateData(year);
+    } else if (authReady && currentRole === 'guest') {
+      setMembers([]);
+      setMemberPhotos({});
+      setYearPayments({});
+      setTransactions([]);
+      setReceipts([]);
+      setSyncLogs([]);
+      setAccessRequests([]);
+      setStaffAdmins([]);
+    }
+  }, [authReady, currentRole, isStaff, year, loadPrivateData]);
+
+  // Theme editing handlers
+  const handleChangeThemeArea = (
+    page: NavTab,
+    area: ThemeAreaKey,
+    patch: Partial<AreaStyleConfig>,
+  ) => {
+    setThemeMap((prev) => {
+      const next: AppThemeMap = {
+        ...prev,
+        [page]: {
+          ...(prev[page] || {}),
+          [area]: {
+            ...(prev[page]?.[area] || {}),
+            ...patch,
+          },
+        },
+      };
+      saveLocalTheme(next);
+      return next;
+    });
+  };
+
+  const handleResetThemePage = (page: NavTab) => {
+    setThemeMap((prev) => {
+      const next = { ...prev };
+      delete next[page];
+      saveLocalTheme(next);
+      return next;
+    });
+  };
+
+  const handleSaveThemeCloud = async () => {
+    saveLocalTheme(themeMap);
+    if (!isSuperAdmin) {
+      showToast(
+        lang === 'de'
+          ? 'Farben lokal gespeichert.'
+          : 'Renk ayarları tarayıcıda kaydedildi.',
+        'info',
+      );
+      return;
+    }
+    try {
+      await setDoc(doc(db, 'themeConfig', 'main'), {
+        pages: themeMap,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'themeConfig/main');
+    }
+  };
+
+  const handleRefreshAll = async () => {
+    setIsRefreshing(true);
+    try {
+      await loadPublicData();
+      if (isStaff || currentRole === 'member') {
+        await loadPrivateData(year);
+      }
+      const res = await fetchDitibBurscheidPrayerTimes(publicConfig.prayerTimes);
+      setLivePrayerTimes(res.times);
+      setPrayerSource(res.source);
+      setHijriDate(res.hijriDate);
+      showToast(t.refreshedToast, 'info');
+    } catch (err) {
+      showToast(`${t.errorPrefix}: ${err instanceof Error ? err.message : ''}`, 'error');
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  const buildBackupPayload = () => ({
+    exportedAt: new Date().toISOString(),
+    app: 'Ditib Burscheid',
+    publicConfig: {
+      clubName: publicConfig.clubName,
+      legalName: publicConfig.legalName,
+      street: publicConfig.street,
+      postalCity: publicConfig.postalCity,
+      phone: publicConfig.phone,
+      publicEmail: publicConfig.publicEmail,
+      openingHours: publicConfig.openingHours,
+      iban: publicConfig.iban,
+      bic: publicConfig.bic,
+      bankName: publicConfig.bankName,
+      prayerCity: publicConfig.prayerCity,
+      prayerTimes: publicConfig.prayerTimes,
+      funeralFundNote: publicConfig.funeralFundNote,
+    },
+    privateConfig: isStaff ? { ...privateConfig, updatedAt: undefined } : undefined,
+    announcements: announcements.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
+    events: events.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
+    members: members.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
+    yearPayments: Object.values(yearPayments).map(({ updatedAt: _u, ...rest }) => rest),
+    transactions: transactions.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
+    receiptsMeta: receipts.map(({ imageDataUrl: _img, createdAt: _c, updatedAt: _u, ...rest }) => rest),
+  });
+
+  const handleDownloadJsonBackup = () => {
+    const payload = buildBackupPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    triggerFileDownload(blob, `ditib-burscheid-backup-${new Date().toISOString().slice(0, 10)}.json`);
+  };
+
+  const handleSaveAllAndSyncGithub = async () => {
+    if (!isStaff || !user) {
+      setLoginModalOpen(true);
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const payload = buildBackupPayload();
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/github-sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          payload,
+          commitMessage: `Ditib Burscheid sync (${members.length} members, ${transactions.length} tx)`,
+        }),
+      });
+      const result = (await resp.json()) as {
+        ok?: boolean;
+        configured?: boolean;
+        commitSha?: string;
+        repo?: string;
+        message?: string;
+      };
+
+      const logId = makeSafeId('sync');
+      if (result.ok) {
+        await setDoc(doc(db, 'syncLogs', logId), {
+          status: 'success',
+          commitSha: String(result.commitSha || '').slice(0, 80),
+          targetRepo: String(result.repo || '').slice(0, 160),
+          summary: `${members.length} members · ${transactions.length} tx`,
+          memberCount: members.length,
+          txCount: transactions.length,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+        showToast(`${t.savedToast} · ${t.githubConnected}`, 'success');
+      } else if (result.configured === false) {
+        await setDoc(doc(db, 'syncLogs', logId), {
+          status: 'unconfigured',
+          summary: 'Firestore saved · GitHub token pending',
+          memberCount: members.length,
+          txCount: transactions.length,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+        showToast(`${t.savedToast} · ${t.githubNotConfigured}`, 'info');
+      } else {
+        await setDoc(doc(db, 'syncLogs', logId), {
+          status: 'error',
+          summary: String(result.message || 'Sync error').slice(0, 380),
+          memberCount: members.length,
+          txCount: transactions.length,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+        showToast(`${t.errorPrefix}: ${result.message || 'GitHub sync failed'}`, 'error');
+      }
+
+      setHasUnsavedChanges(false);
+      await loadPrivateData(year);
+    } catch (err) {
+      showToast(`${t.errorPrefix}: ${err instanceof Error ? err.message : ''}`, 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Auth actions
+  const friendlyAuthError = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('popup')) {
+      return 'Google giriş penceresi tarayıcı tarafından engellendi. Lütfen popup izni verip tekrar deneyin.';
+    }
+    if (msg.includes('operation-not-allowed')) {
+      return 'E-Posta/Parola girişi Firebase Console içinde henüz etkinleştirilmemiş (Authentication → Sign-in method → Email/Password → Enable).';
+    }
+    if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
+      return 'E-posta veya parola hatalı.';
+    }
+    if (msg.includes('email-already-in-use')) {
+      return 'Bu e-posta adresi zaten kayıtlı. Giriş yapabilir veya "Parolamı unuttum" kullanabilirsiniz.';
+    }
+    if (msg.includes('weak-password')) {
+      return 'Parola çok zayıf (en az 6 karakter girin).';
+    }
+    if (msg.includes('invalid-email')) {
+      return 'Geçerli bir e-posta adresi girin.';
+    }
+    return msg;
+  };
+
+  const handleGoogleSignIn = async (_selectedPortalRole: string, rememberMe = true) => {
+    setAuthError(null);
+    try {
+      const signedInUser = await signInWithGoogle(rememberMe);
+      await resolveUserRole(signedInUser);
+      if (isOwnerAdminEmail(signedInUser.email)) {
+        setLoginModalOpen(false);
+        showToast('Entwickler / Admin girişi başarılı.');
+      }
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string, rememberMe: boolean) => {
+    setAuthError(null);
+    try {
+      const signedInUser = await signInWithEmail(email, password, rememberMe);
+      await resolveUserRole(signedInUser);
+      if (isOwnerAdminEmail(signedInUser.email) && signedInUser.emailVerified) {
+        setLoginModalOpen(false);
+        showToast('Entwickler / Admin girişi başarılı.');
+      } else if (signedInUser.emailVerified) {
+        showToast('Giriş başarılı.');
+      }
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+    }
+  };
+
+  const handleEmailRegister = async (
+    email: string,
+    password: string,
+    displayName: string,
+    rememberMe: boolean,
+  ) => {
+    setAuthError(null);
+    try {
+      const newUser = await registerWithEmail(email, password, displayName, rememberMe);
+      await resolveUserRole(newUser);
+      showToast('Hesabınız oluşturuldu! E-postanızdaki doğrulama bağlantısına tıklayın.', 'info');
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+    }
+  };
+
+  const handlePasswordReset = async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await sendResetPasswordEmail(email);
+      return true;
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+      return false;
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setAuthError(null);
+    try {
+      await resendVerificationEmail();
+      showToast('Doğrulama e-postası tekrar gönderildi.', 'info');
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    const fresh = auth.currentUser;
+    setUser(fresh);
+    await resolveUserRole(fresh);
+    if (fresh.emailVerified) {
+      showToast('E-posta doğrulandı! Yetkileriniz güncellendi.');
+    } else {
+      showToast('E-posta henüz doğrulanmamış. Lütfen gelen kutunuzdaki bağlantıya tıklayın.', 'info');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutUser();
+    setCurrentRole('guest');
+    setMyAccessRequest(null);
+  };
+
+  // Member Access Requests CRUD
+  const handleSubmitAccessRequest = async (
+    displayName: string,
+    note: string,
+    requestedPages: PermissionPage[],
+  ) => {
+    if (!user) return;
+    try {
+      const payload = {
+        uid: user.uid,
+        email: (user.email || '').toLowerCase(),
+        displayName: displayName.slice(0, 120),
+        note: note.slice(0, 500),
+        requestedRole: 'member',
+        requestedPages,
+        status: 'pending' as const,
+        allowedPages: [] as PermissionPage[],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(doc(db, 'accessRequests', user.uid), payload);
+      await resolveUserRole(user);
+      showToast('Giriş talebiniz Admin onayına gönderildi.', 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `accessRequests/${user.uid}`);
+    }
+  };
+
+  const handleApproveRequest = async (req: AccessRequest, allowedPages: PermissionPage[]) => {
+    if (!isSuperAdmin) return;
+    try {
+      await updateDoc(doc(db, 'accessRequests', req.uid), {
+        status: 'approved',
+        allowedPages,
+        updatedAt: serverTimestamp(),
+      });
+      await loadPrivateData(year);
+      showToast(`${req.displayName} onaylandı.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
+    }
+  };
+
+  const handleRejectRequest = async (req: AccessRequest) => {
+    if (!isSuperAdmin) return;
+    try {
+      await updateDoc(doc(db, 'accessRequests', req.uid), {
+        status: 'rejected',
+        allowedPages: [],
+        updatedAt: serverTimestamp(),
+      });
+      await loadPrivateData(year);
+      showToast(`${req.displayName} reddedildi.`, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
+    }
+  };
+
+  const handleDeleteRequest = async (uid: string) => {
+    if (!isSuperAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'accessRequests', uid));
+      setAccessRequests((prev) => prev.filter((r) => r.uid !== uid));
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `accessRequests/${uid}`);
+    }
+  };
+
+  const handleSaveStaffAdmin = async (
+    uid: string,
+    email: string,
+    displayName: string,
+    role: AdminUserRecord['role'],
+  ) => {
+    if (!isSuperAdmin) return;
+    try {
+      await setDoc(doc(db, 'admins', uid), {
+        uid,
+        email: email.toLowerCase(),
+        displayName,
+        role,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await loadPrivateData(year);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `admins/${uid}`);
+    }
+  };
+
+  const handleDeleteStaffAdmin = async (uid: string) => {
+    if (!isSuperAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'admins', uid));
+      setStaffAdmins((prev) => prev.filter((a) => a.uid !== uid));
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `admins/${uid}`);
+    }
+  };
+
+  // CRUD: Public Config
+  const handleSavePublicConfig = async (cfg: PublicConfig) => {
+    if (!user || !isManagerOrAbove) return;
+    const payload = {
+      clubName: cfg.clubName.trim().slice(0, 120),
+      legalName: cfg.legalName.trim().slice(0, 180),
+      street: cfg.street.trim().slice(0, 160),
+      postalCity: cfg.postalCity.trim().slice(0, 120),
+      phone: cfg.phone.trim().slice(0, 60),
+      publicEmail: cfg.publicEmail.trim().slice(0, 160),
+      openingHours: cfg.openingHours.trim().slice(0, 240),
+      iban: cfg.iban.trim().slice(0, 64),
+      bic: cfg.bic.trim().slice(0, 32),
+      bankName: cfg.bankName.trim().slice(0, 120),
+      funeralFundNote: cfg.funeralFundNote.trim().slice(0, 600),
+      prayerCity: cfg.prayerCity.trim().slice(0, 80),
+      prayerTimes: cfg.prayerTimes,
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'publicConfig', 'main'), payload);
+      setPublicConfig({ ...cfg });
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'publicConfig/main');
+    }
+  };
+
+  // CRUD: Private Tax Config
+  const handleSavePrivateConfig = async (cfg: PrivateConfig) => {
+    if (!user || !isTreasurerOrAbove) return;
+    const payload = {
+      steuernummer: cfg.steuernummer.trim().slice(0, 80),
+      finanzamt: cfg.finanzamt.trim().slice(0, 160),
+      vereinsregister: cfg.vereinsregister.trim().slice(0, 80),
+      amtsgericht: cfg.amtsgericht.trim().slice(0, 120),
+      freistellungDatum: cfg.freistellungDatum.trim().slice(0, 40),
+      freistellungZeitraum: cfg.freistellungZeitraum.trim().slice(0, 80),
+      beguenstigterZweck: cfg.beguenstigterZweck.trim().slice(0, 240),
+      satzungDatum: cfg.satzungDatum.trim().slice(0, 40),
+      vorsitzenderName: cfg.vorsitzenderName.trim().slice(0, 120),
+      kassiererName: cfg.kassiererName.trim().slice(0, 120),
+      imamName: cfg.imamName.trim().slice(0, 120),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'privateConfig', 'tax'), payload);
+      setPrivateConfig({ ...cfg });
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'privateConfig/tax');
+    }
+  };
+
+  // CRUD: Announcements
+  const handleSaveAnnouncement = async (
+    data: Omit<Announcement, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+    editId?: string,
+  ) => {
+    if (!user || !isManagerOrAbove) return;
+    const id = editId || makeSafeId('ann');
+    try {
+      if (editId && !editId.startsWith('sample_')) {
+        await updateDoc(doc(db, 'announcements', editId), {
+          title: data.title,
+          body: data.body,
+          category: data.category,
+          date: data.date,
+          pinned: data.pinned,
+          authorName: data.authorName || '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'announcements', id), {
+          title: data.title,
+          body: data.body,
+          category: data.category,
+          date: data.date,
+          pinned: data.pinned,
+          authorName: data.authorName || '',
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await loadPublicData();
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `announcements/${id}`);
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id: string) => {
+    if (!user || !isManagerOrAbove) return;
+    try {
+      if (!id.startsWith('sample_')) {
+        await deleteDoc(doc(db, 'announcements', id));
+      }
+      setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      setHasUnsavedChanges(true);
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `announcements/${id}`);
+    }
+  };
+
+  const handleTogglePin = async (item: Announcement) => {
+    if (!user || !isManagerOrAbove || item.id.startsWith('sample_')) return;
+    try {
+      await updateDoc(doc(db, 'announcements', item.id), {
+        pinned: !item.pinned,
+        updatedAt: serverTimestamp(),
+      });
+      await loadPublicData();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `announcements/${item.id}`);
+    }
+  };
+
+  // CRUD: Events
+  const handleSaveEvent = async (
+    data: Omit<CommunityEvent, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+    editId?: string,
+  ) => {
+    if (!user || !isManagerOrAbove) return;
+    const id = editId || makeSafeId('evt');
+    try {
+      await setDoc(doc(db, 'events', id), {
+        title: data.title,
+        category: data.category,
+        date: data.date,
+        time: data.time || '',
+        location: data.location || '',
+        description: data.description || '',
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await loadPublicData();
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `events/${id}`);
+    }
+  };
+
+  const handleDeleteEvent = async (id: string) => {
+    if (!user || !isManagerOrAbove) return;
+    try {
+      if (!id.startsWith('sample_')) {
+        await deleteDoc(doc(db, 'events', id));
+      }
+      setEvents((prev) => prev.filter((e) => e.id !== id));
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `events/${id}`);
+    }
+  };
+
+  const handleSeedPublicSamples = async () => {
+    if (!user || !isManagerOrAbove) return;
+    try {
+      for (const a of SAMPLE_PUBLIC_ANNOUNCEMENTS) {
+        await setDoc(doc(db, 'announcements', a.id), {
+          title: a.title,
+          body: a.body,
+          category: a.category,
+          date: a.date,
+          pinned: a.pinned,
+          authorName: a.authorName || 'Yönetim Kurulu',
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const e of SAMPLE_PUBLIC_EVENTS) {
+        await setDoc(doc(db, 'events', e.id), {
+          title: e.title,
+          category: e.category,
+          date: e.date,
+          time: e.time || '',
+          location: e.location || '',
+          description: e.description || '',
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await loadPublicData();
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'announcements');
+    }
+  };
+
+  // CRUD: Members
+  const handleSaveMember = async (
+    data: Omit<Member, 'id' | 'sortKey' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+    photoDataUrl: string | null | undefined,
+    editId?: string,
+  ) => {
+    if (!user || !isManagerOrAbove) return;
+    const id = editId || makeSafeId('mem');
+    const sortKey = normalizeSortKey(data.fullName);
+
+    try {
+      if (editId) {
+        await updateDoc(doc(db, 'members', id), {
+          memberNo: data.memberNo || '',
+          fullName: data.fullName,
+          sortKey,
+          phone: data.phone || '',
+          address: data.address || '',
+          birthDate: data.birthDate || '',
+          email: data.email || '',
+          joinDate: data.joinDate || '',
+          status: data.status,
+          monthlyFee: data.monthlyFee,
+          paymentMethod: data.paymentMethod,
+          biography: data.biography || '',
+          hasPhoto: Boolean(photoDataUrl),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const autoMemberNo = data.memberNo?.trim()
+          ? data.memberNo.trim().slice(0, 40)
+          : formatMemberNo(getNextMemberNumber(members));
+        await setDoc(doc(db, 'members', id), {
+          memberNo: autoMemberNo,
+          fullName: data.fullName,
+          sortKey,
+          phone: data.phone || '',
+          address: data.address || '',
+          birthDate: data.birthDate || '',
+          email: data.email || '',
+          joinDate: data.joinDate || '',
+          status: data.status,
+          monthlyFee: data.monthlyFee,
+          paymentMethod: data.paymentMethod,
+          biography: data.biography || '',
+          hasPhoto: Boolean(photoDataUrl),
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (photoDataUrl) {
+        await setDoc(doc(db, 'memberPhotos', id), {
+          memberId: id,
+          dataUrl: photoDataUrl,
+          updatedAt: serverTimestamp(),
+        });
+        setMemberPhotos((prev) => ({ ...prev, [id]: photoDataUrl }));
+      } else if (photoDataUrl === null) {
+        try {
+          await deleteDoc(doc(db, 'memberPhotos', id));
+        } catch {
+          // optional
+        }
+        setMemberPhotos((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+
+      await loadPrivateData(year);
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `members/${id}`);
+    }
+  };
+
+  const handleBulkImportMembers = async (rows: ImportedMemberDraft[]) => {
+    if (!user || !isManagerOrAbove || rows.length === 0) return;
+    try {
+      let nextSeq = getNextMemberNumber(members);
+      const CHUNK = 400;
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        const slice = rows.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const row of slice) {
+          const id = makeSafeId('mem');
+          const sortKey = normalizeSortKey(row.fullName);
+          const assignedNo = row.memberNo?.trim()
+            ? row.memberNo.trim().slice(0, 40)
+            : formatMemberNo(nextSeq++);
+          batch.set(doc(db, 'members', id), {
+            memberNo: assignedNo,
+            fullName: row.fullName.slice(0, 140),
+            sortKey: sortKey.slice(0, 140),
+            phone: (row.phone || '').slice(0, 60),
+            address: (row.address || '').slice(0, 240),
+            birthDate: (row.birthDate || '').slice(0, 20),
+            email: (row.email || '').slice(0, 160),
+            joinDate: (row.joinDate || '').slice(0, 20),
+            status: row.status,
+            monthlyFee: Math.max(0, Math.min(10000, Number(row.monthlyFee) || 0)),
+            paymentMethod: row.paymentMethod,
+            biography: (row.biography || '').slice(0, 2000),
+            hasPhoto: false,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      await loadPrivateData(year);
+      setHasUnsavedChanges(true);
+      showToast(
+        lang === 'de'
+          ? `${rows.length} Mitglieder erfolgreich importiert.`
+          : lang === 'ar'
+          ? `تم استيراد ${rows.length} عضو بنجاح.`
+          : `${rows.length} üye Excel dosyasından başarıyla eklendi.`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'members');
+    }
+  };
+
+  const handleAssignMissingMemberIds = async () => {
+    if (!user || !isManagerOrAbove) return;
+    const missing = members
+      .filter((m) => !m.memberNo?.trim())
+      .sort((a, b) => {
+        const dA = a.joinDate || '9999-99-99';
+        const dB = b.joinDate || '9999-99-99';
+        if (dA !== dB) return dA.localeCompare(dB);
+        return a.fullName.localeCompare(b.fullName, 'tr');
+      });
+    if (missing.length === 0) return;
+
+    try {
+      let nextSeq = getNextMemberNumber(members);
+      const CHUNK = 400;
+      for (let i = 0; i < missing.length; i += CHUNK) {
+        const slice = missing.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const m of slice) {
+          batch.update(doc(db, 'members', m.id), {
+            memberNo: formatMemberNo(nextSeq++),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      await loadPrivateData(year);
+      setHasUnsavedChanges(true);
+      showToast(
+        lang === 'de'
+          ? `${missing.length} Mitgliedern wurden fortlaufende IDs zugewiesen.`
+          : lang === 'ar'
+          ? `تم تعيين أرقام تسلسلية لـ ${missing.length} عضو.`
+          : `${missing.length} üyeye sıralı üye ID otomatik atandı.`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'members');
+    }
+  };
+
+  const handleDeleteMember = async (id: string) => {
+    if (!user || !isManagerOrAbove) return;
+    try {
+      await deleteDoc(doc(db, 'members', id));
+      try {
+        await deleteDoc(doc(db, 'memberPhotos', id));
+      } catch {
+        // optional
+      }
+      setMembers((prev) => prev.filter((m) => m.id !== id));
+      setHasUnsavedChanges(true);
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `members/${id}`);
+    }
+  };
+
+  const handleToggleMonth = async (member: Member, targetYear: number, month: MonthKey) => {
+    if (!user || (!isManagerOrAbove && !isTreasurerOrAbove)) return;
+    const payId = `${member.id}_${targetYear}`;
+    const existingPay = yearPayments[member.id];
+    const nextMonths = { ...(existingPay?.months || {}), [month]: !existingPay?.months?.[month] };
+    try {
+      if (existingPay) {
+        await updateDoc(doc(db, 'memberPayments', payId), {
+          months: nextMonths,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'memberPayments', payId), {
+          memberId: member.id,
+          year: targetYear,
+          months: nextMonths,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setYearPayments((prev) => ({
+        ...prev,
+        [member.id]: {
+          id: payId,
+          memberId: member.id,
+          year: targetYear,
+          months: nextMonths,
+        },
+      }));
+      setHasUnsavedChanges(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `memberPayments/${payId}`);
+    }
+  };
+
+  const handleTogglePaymentMethod = async (member: Member, method: PaymentMethod) => {
+    if (!user || (!isManagerOrAbove && !isTreasurerOrAbove) || member.paymentMethod === method) return;
+    try {
+      await updateDoc(doc(db, 'members', member.id), {
+        paymentMethod: method,
+        updatedAt: serverTimestamp(),
+      });
+      setMembers((prev) =>
+        prev.map((m) => (m.id === member.id ? { ...m, paymentMethod: method } : m)),
+      );
+      setHasUnsavedChanges(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `members/${member.id}`);
+    }
+  };
+
+  // CRUD: Cash Transactions
+  const handleAddTransaction = async (
+    data: Omit<CashTransaction, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  ) => {
+    if (!user || !isTreasurerOrAbove) return;
+    const id = makeSafeId('tx');
+    try {
+      await setDoc(doc(db, 'transactions', id), {
+        type: data.type,
+        category: data.category,
+        date: data.date,
+        year: data.year,
+        month: data.month,
+        amount: data.amount,
+        paymentMethod: data.paymentMethod,
+        description: data.description || '',
+        personName: data.personName || '',
+        memberId: data.memberId || '',
+        notes: data.notes || '',
+        receiptNo: data.receiptNo || '',
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await loadPrivateData(year);
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `transactions/${id}`);
+    }
+  };
+
+  const handleDeleteTransaction = async (tx: CashTransaction) => {
+    if (!user || !isTreasurerOrAbove) return;
+    try {
+      await deleteDoc(doc(db, 'transactions', tx.id));
+      if (tx.receiptId) {
+        try {
+          await deleteDoc(doc(db, 'receipts', tx.receiptId));
+        } catch {
+          // optional
+        }
+      }
+      setTransactions((prev) => prev.filter((x) => x.id !== tx.id));
+      setReceipts((prev) => prev.filter((r) => r.transactionId !== tx.id));
+      setHasUnsavedChanges(true);
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `transactions/${tx.id}`);
+    }
+  };
+
+  const handleSaveReceipt = async (
+    tx: CashTransaction,
+    imageDataUrl: string,
+    fileName: string,
+  ) => {
+    if (!user || !isTreasurerOrAbove) return;
+    const receiptId = tx.receiptId || makeSafeId('rec');
+    try {
+      if (tx.receiptId) {
+        await updateDoc(doc(db, 'receipts', receiptId), {
+          receiptNo: tx.receiptNo || '',
+          date: tx.date,
+          year: tx.year,
+          category: tx.category,
+          amount: tx.amount,
+          description: tx.description || '',
+          imageDataUrl,
+          fileName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'receipts', receiptId), {
+          transactionId: tx.id,
+          receiptNo: tx.receiptNo || '',
+          date: tx.date,
+          year: tx.year,
+          category: tx.category,
+          amount: tx.amount,
+          description: tx.description || '',
+          imageDataUrl,
+          fileName,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'transactions', tx.id), {
+          receiptId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await generateReceiptPdf(
+        {
+          receiptNo: tx.receiptNo,
+          date: tx.date,
+          category: tx.category,
+          amount: tx.amount,
+          description: tx.description,
+          imageDataUrl,
+        },
+        publicConfig,
+        privateConfig,
+        fileName,
+      );
+
+      await loadPrivateData(year);
+      setHasUnsavedChanges(true);
+      showToast(`${t.receiptAttachedLabel} · PDF downloaded`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `receipts/${receiptId}`);
+    }
+  };
+
+  const excelTabs: ExcelTabItem[] = useMemo(() => {
+    const items: ExcelTabItem[] = [
+      { key: 'home', label: t.navHome },
+      { key: 'board', label: t.navBoard },
+      {
+        key: 'qibla',
+        label: lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble',
+      },
+      { key: 'members', label: t.navMembers, locked: !canViewPage('members') },
+      { key: 'kasse', label: t.navKasse, locked: !canViewPage('kasse') },
+      { key: 'reports', label: t.navReports, locked: !canViewPage('reports') },
+      { key: 'association', label: t.navAssociation },
+    ];
+    if (isSuperAdmin) {
+      items.push({
+        key: 'access',
+        label: lang === 'de' ? 'Rollen & Login' : lang === 'ar' ? 'الصلاحيات' : 'Roller & Onay',
+      });
+    }
+    return items;
+  }, [canViewPage, isSuperAdmin, lang, t]);
+
+  const togglePalettePickMode = () => {
+    setPalettePickMode((prev) => {
+      const next = !prev;
+      if (next && !palettePage) {
+        setPalettePage(activeTab);
+      }
+      return next;
+    });
+  };
+
+  const handlePickAreaOnCanvas = (e: React.MouseEvent<HTMLElement>) => {
+    if (!palettePickMode) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest('[data-palette-drawer]')) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    let pickedArea: ThemeAreaKey = 'pageBg';
+    if (target.closest('button')) pickedArea = 'button';
+    else if (target.closest('table')) pickedArea = 'table';
+    else if (target.closest('h1')) pickedArea = 'header';
+    else if (target.closest('section, article')) pickedArea = 'card';
+
+    setPalettePage(activeTab);
+    setPaletteSelectedArea(pickedArea);
+  };
+
+  const pageBgStyle = getAreaInlineStyle(themeMap, activeTab, 'pageBg');
+
+  const renderContent = () => {
+    const readOnlyMemberBanner =
+      currentRole === 'member' && (activeTab === 'members' || activeTab === 'kasse' || activeTab === 'reports') ? (
+        <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#EFF6FF] border border-[#1D4ED8]/30 text-xs text-[#1E3A8A]">
+          {lang === 'de'
+            ? 'Mitglieder-Ansicht: Nur-Lesen (durch Admin freigegeben).'
+            : lang === 'ar'
+            ? 'وضع العضو: للقراءة فقط (بإذن المدير).'
+            : 'Üye Görünümü: Sadece görüntüleme (Admin tarafından izin verildi).'}
+        </div>
+      ) : null;
+
+    switch (activeTab) {
+      case 'home':
+        return (
+          <HomePage
+            t={t}
+            lang={lang}
+            config={publicConfig}
+            livePrayerTimes={livePrayerTimes}
+            prayerSource={prayerSource}
+            hijriDate={hijriDate}
+            religiousDays={religiousDays}
+            announcements={announcements}
+            events={events}
+            themeMap={themeMap}
+            onNavigate={setActiveTab}
+          />
+        );
+      case 'board':
+        return (
+          <BoardPage
+            t={t}
+            lang={lang}
+            announcements={announcements}
+            religiousDays={religiousDays}
+            isAdmin={isManagerOrAbove}
+            onSaveAnnouncement={handleSaveAnnouncement}
+            onDeleteAnnouncement={handleDeleteAnnouncement}
+            onTogglePin={handleTogglePin}
+          />
+        );
+      case 'qibla':
+        return (
+          <QiblaPage
+            t={t}
+            lang={lang}
+            prayerTimes={livePrayerTimes}
+            prayerSource={prayerSource}
+            hijriDate={hijriDate}
+            religiousDays={religiousDays}
+          />
+        );
+      case 'members':
+        if (!authReady) {
+          return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
+        }
+        if (!canViewPage('members')) {
+          return (
+            <BoardLoginCard
+              t={t}
+              user={user}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              onSignOut={handleSignOut}
+            />
+          );
+        }
+        return (
+          <>
+            {readOnlyMemberBanner}
+            <MembersPage
+              t={t}
+              lang={lang}
+              year={year}
+              years={years}
+              onChangeYear={setYear}
+              onAddYear={handleAddYear}
+              members={members}
+              memberPhotos={memberPhotos}
+              yearPayments={yearPayments}
+              transactions={transactions}
+              onSaveMember={handleSaveMember}
+              onBulkImportMembers={handleBulkImportMembers}
+              onAssignMissingMemberIds={handleAssignMissingMemberIds}
+              onDeleteMember={handleDeleteMember}
+              onToggleMonth={handleToggleMonth}
+              onTogglePaymentMethod={handleTogglePaymentMethod}
+              onJumpToTaxPdf={(memberId) => {
+                setTaxPreselectMemberId(memberId);
+                setActiveTab('reports');
+              }}
+            />
+          </>
+        );
+      case 'kasse':
+        if (!authReady) {
+          return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
+        }
+        if (!canViewPage('kasse')) {
+          return (
+            <BoardLoginCard
+              t={t}
+              user={user}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              onSignOut={handleSignOut}
+            />
+          );
+        }
+        return (
+          <>
+            {readOnlyMemberBanner}
+            <KassePage
+              t={t}
+              lang={lang}
+              year={year}
+              years={years}
+              onChangeYear={setYear}
+              onAddYear={handleAddYear}
+              members={members}
+              transactions={transactions}
+              receipts={receipts}
+              publicConfig={publicConfig}
+              privateConfig={privateConfig}
+              onAddTransaction={handleAddTransaction}
+              onDeleteTransaction={handleDeleteTransaction}
+              onSaveReceipt={handleSaveReceipt}
+            />
+          </>
+        );
+      case 'reports':
+        if (!authReady) {
+          return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
+        }
+        if (!canViewPage('reports')) {
+          return (
+            <BoardLoginCard
+              t={t}
+              user={user}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              onSignOut={handleSignOut}
+            />
+          );
+        }
+        return (
+          <>
+            {readOnlyMemberBanner}
+            <ReportsPage
+              t={t}
+              lang={lang}
+              year={year}
+              years={years}
+              onChangeYear={setYear}
+              onAddYear={handleAddYear}
+              members={members}
+              yearPayments={yearPayments}
+              transactions={transactions}
+              receipts={receipts}
+              publicConfig={publicConfig}
+              privateConfig={privateConfig}
+              preselectedMemberId={taxPreselectMemberId}
+            />
+          </>
+        );
+      case 'association':
+        return (
+          <AssociationPage
+            t={t}
+            lang={lang}
+            isAdmin={isManagerOrAbove}
+            publicConfig={publicConfig}
+            privateConfig={privateConfig}
+            events={events}
+            syncLogs={syncLogs}
+            githubStatus={githubStatus}
+            onSavePublicConfig={handleSavePublicConfig}
+            onSavePrivateConfig={handleSavePrivateConfig}
+            onSaveEvent={handleSaveEvent}
+            onDeleteEvent={handleDeleteEvent}
+            onDownloadJsonBackup={handleDownloadJsonBackup}
+            onSeedPublicSamples={handleSeedPublicSamples}
+          />
+        );
+      case 'access':
+        if (!isSuperAdmin) {
+          return (
+            <BoardLoginCard
+              t={t}
+              user={user}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              onSignOut={handleSignOut}
+            />
+          );
+        }
+        return (
+          <AccessControlPage
+            lang={lang}
+            requests={accessRequests}
+            admins={staffAdmins}
+            onApproveRequest={handleApproveRequest}
+            onRejectRequest={handleRejectRequest}
+            onDeleteRequest={handleDeleteRequest}
+            onSaveStaffAdmin={handleSaveStaffAdmin}
+            onDeleteStaffAdmin={handleDeleteStaffAdmin}
+          />
+        );
+    }
+  };
+
+  const activeTabStyles = (() => {
+    const p = themeMap[activeTab];
+    if (!p) return '';
+    const rules: string[] = [];
+    const buildDecl = (area: ThemeAreaKey) => {
+      const o = p[area];
+      if (!o) return '';
+      const decls: string[] = [];
+      if (o.bgColor !== undefined || o.bgOpacity !== undefined) {
+        const hex = (o.bgColor || '#FFFFFF').replace('#', '').padEnd(6, '0').slice(0, 6);
+        const r = parseInt(hex.slice(0, 2), 16) || 255;
+        const g = parseInt(hex.slice(2, 4), 16) || 255;
+        const b = parseInt(hex.slice(4, 6), 16) || 255;
+        const a = Math.max(0, Math.min(100, o.bgOpacity ?? 100)) / 100;
+        decls.push(`background-color: rgba(${r}, ${g}, ${b}, ${a}) !important;`);
+      }
+      if (o.textColor !== undefined) {
+        decls.push(`color: ${o.textColor} !important;`);
+      }
+      if (o.borderColor !== undefined || o.borderWidth !== undefined) {
+        const w = Math.max(0, Math.min(8, o.borderWidth ?? 1));
+        decls.push(`border-color: ${o.borderColor || '#E2E5E9'} !important;`);
+        decls.push(`border-width: ${w}px !important;`);
+        decls.push(`border-style: ${w > 0 ? 'solid' : 'none'} !important;`);
+      }
+      return decls.join(' ');
+    };
+    const cardDecl = buildDecl('card');
+    if (cardDecl) rules.push(`[data-sheet-page="${activeTab}"] section, [data-sheet-page="${activeTab}"] article { ${cardDecl} }`);
+    const tableDecl = buildDecl('table');
+    if (tableDecl) rules.push(`[data-sheet-page="${activeTab}"] table { ${tableDecl} }`);
+    const headerDecl = buildDecl('header');
+    if (headerDecl) rules.push(`[data-sheet-page="${activeTab}"] > div:first-of-type + div, [data-sheet-page="${activeTab}"] h1 { ${headerDecl} }`);
+    const btnDecl = buildDecl('button');
+    if (btnDecl) rules.push(`[data-sheet-page="${activeTab}"] button[type="submit"] { ${btnDecl} }`);
+    return rules.join('\n');
+  })();
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#ECEFF3] text-[#14181F]">
+      {activeTabStyles && <style>{activeTabStyles}</style>}
+      <TopBar
+        t={t}
+        lang={lang}
+        onChangeLang={setLang}
+        onOpenHome={() => setActiveTab('home')}
+        onSaveAll={handleSaveAllAndSyncGithub}
+        isSaving={isSaving}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onRefreshAll={handleRefreshAll}
+        isRefreshing={isRefreshing}
+        onOpenPalette={togglePalettePickMode}
+        palettePickMode={palettePickMode}
+        user={user}
+        currentRole={currentRole}
+        onOpenLoginModal={() => setLoginModalOpen(true)}
+        onSignOut={handleSignOut}
+      />
+
+      {/* Excel Registerkarte Tab Bar (ONE Palette button at the end of the row!) */}
+      <ExcelTabBar
+        tabs={excelTabs}
+        activeTab={activeTab}
+        themeMap={themeMap}
+        palettePickMode={palettePickMode}
+        onSelectTab={setActiveTab}
+        onTogglePalettePick={togglePalettePickMode}
+        onPickTabForPalette={(tab) => {
+          setPalettePage(tab);
+          setPaletteSelectedArea('tab');
+        }}
+      />
+
+      {/* Active Sheet Canvas with click-to-pick Palette Mode */}
+      <main
+        data-sheet-page={activeTab}
+        style={pageBgStyle}
+        onClickCapture={handlePickAreaOnCanvas}
+        className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-6 py-6 lg:py-8 bg-[#F8F9FA] relative"
+      >
+        {renderContent()}
+      </main>
+
+      <footer className="no-print border-t border-[#E2E5E9] bg-white">
+        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[#525B68]">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-[#14181F]">{publicConfig.legalName}</p>
+            <p>
+              {publicConfig.street}, {publicConfig.postalCity} · {t.phoneLabel}:{' '}
+              <span className="font-mono tabular-nums" dir="ltr">
+                {publicConfig.phone}
+              </span>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <button type="button" onClick={() => setActiveTab('home')} className="hover:text-[#14181F] cursor-pointer">
+              {t.navHome}
+            </button>
+            <button type="button" onClick={() => setActiveTab('qibla')} className="hover:text-[#14181F] cursor-pointer">
+              {lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble'}
+            </button>
+            <button type="button" onClick={() => setActiveTab('board')} className="hover:text-[#14181F] cursor-pointer">
+              {t.navBoard}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginModalOpen(true)}
+              className="hover:text-[#C81018] font-medium cursor-pointer"
+            >
+              Login
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Floating Color Palette Drawer (non-blocking for click-to-pick mode!) */}
+      {palettePage && (
+        <PaletteDrawer
+          lang={lang}
+          pageKey={palettePage}
+          pageTitle={excelTabs.find((x) => x.key === palettePage)?.label || palettePage}
+          selectedArea={paletteSelectedArea}
+          onSelectArea={setPaletteSelectedArea}
+          pickMode={palettePickMode}
+          onTogglePickMode={() => setPalettePickMode((v) => !v)}
+          themeMap={themeMap}
+          canPersistCloud={isSuperAdmin}
+          onChangeArea={handleChangeThemeArea}
+          onResetPage={handleResetThemePage}
+          onSaveTheme={handleSaveThemeCloud}
+          onClose={() => {
+            setPalettePage(null);
+            setPalettePickMode(false);
+          }}
+        />
+      )}
+
+      {/* 5-Role Login Modal (Email/Password + Remember Me + Forgot Password + Google) */}
+      {loginModalOpen && (
+        <RoleLoginModal
+          lang={lang}
+          user={user}
+          currentRole={currentRole}
+          accessRequest={myAccessRequest}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailRegister={handleEmailRegister}
+          onPasswordReset={handlePasswordReset}
+          onResendVerification={handleResendVerification}
+          onRefreshVerification={handleRefreshVerification}
+          onSignOut={handleSignOut}
+          onSubmitAccessRequest={handleSubmitAccessRequest}
+          onClose={() => setLoginModalOpen(false)}
+          authError={authError}
+        />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className={`no-print fixed bottom-5 end-5 z-50 max-w-md rounded-xl border px-4 py-3 shadow-sm flex items-start gap-2.5 text-sm ${
+            toast.tone === 'success'
+              ? 'bg-white border-[#15803D]/50 text-[#14181F]'
+              : toast.tone === 'error'
+              ? 'bg-[#FDF2F2] border-[#C81018]/50 text-[#A10D13]'
+              : 'bg-white border-[#E2E5E9] text-[#14181F]'
+          }`}
+        >
+          {toast.tone === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+          ) : (
+            <Info className="w-4 h-4 text-[#525B68] shrink-0 mt-0.5" />
+          )}
+          <span className="flex-1 text-xs leading-relaxed">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-[#525B68] hover:text-[#14181F] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", "IBM Plex Sans Arabic", Georgia, serif;
+  --font-heading: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-sans: "Public Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-ditib-red: #C81018;
+  --color-ditib-red-dark: #A10D13;
+  --color-ditib-red-soft: #FDF2F2;
+  --color-ink: #14181F;
+  --color-ink-muted: #525B68;
+  --color-canvas: #F8F9FA;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F1F3F6;
+  --color-hairline: #E2E5E9;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background-color: var(--color-canvas);
+    scroll-behavior: smooth;
+  }
+
+  html[dir="rtl"] {
+    font-family: "IBM Plex Sans Arabic", "Public Sans", system-ui, sans-serif;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-heading);
+    text-wrap: balance;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--color-ditib-red);
+  }
+
+  button {
+    border-radius: 0.625rem;
+  }
+
+  .rounded-full {
+    border-radius: 9999px !important;
+  }
+
+  .rounded-t-xl {
+    border-radius: 0.75rem 0.75rem 0 0 !important;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.palette-pick-mode [data-sheet-page] section:hover,
+.palette-pick-mode [data-sheet-page] article:hover,
+.palette-pick-mode [data-sheet-page] table:hover,
+.palette-pick-mode [data-sheet-page] h1:hover,
+.palette-pick-mode [data-sheet-page] button:hover,
+.palette-pick-mode [data-excel-tab]:hover {
+  outline: 2px dashed #C81018 !important;
+  outline-offset: 2px;
+  cursor: crosshair !important;
+}
+
+.palette-pick-mode [data-sheet-page]:hover {
+  outline: 2px dashed #C8101844;
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+  }
+}

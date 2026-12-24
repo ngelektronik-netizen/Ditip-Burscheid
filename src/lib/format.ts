@@ -1,0 +1,171 @@
+import { type Language, MONTH_KEYS, type MemberYearPayment } from '../types';
+
+export function formatCurrency(amount: number, lang: Language = 'de'): string {
+  const locale = lang === 'tr' ? 'tr-TR' : lang === 'ar' ? 'ar-DE' : 'de-DE';
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: 'EUR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(amount) ? amount : 0);
+}
+
+export function formatCurrencyPlain(amount: number): string {
+  return new Intl.NumberFormat('de-DE', {
+    style: 'currency',
+    currency: 'EUR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(amount) ? amount : 0);
+}
+
+export function formatDateDisplay(iso: string, lang: Language = 'de'): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '—';
+  const [y, m, d] = iso.split('-');
+  if (lang === 'de' || lang === 'tr') return `${d}.${m}.${y}`;
+  return `${y}-${m}-${d}`;
+}
+
+export function todayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function normalizeSortKey(fullName: string): string {
+  return fullName
+    .trim()
+    .toLocaleLowerCase('tr')
+    .replace(/\s+/g, ' ')
+    .slice(0, 140);
+}
+
+export function extractNumericMemberNo(raw?: string): number {
+  if (!raw) return 0;
+  const match = String(raw).match(/\d+/g);
+  if (!match || match.length === 0) return 0;
+  const n = parseInt(match[match.length - 1], 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function formatMemberNo(num: number): string {
+  const safe = Math.max(1, Math.floor(num));
+  return String(safe).padStart(4, '0');
+}
+
+export function getNextMemberNumber(members: Array<{ memberNo?: string }>): number {
+  let max = 0;
+  for (const m of members) {
+    const n = extractNumericMemberNo(m.memberNo);
+    if (n > max) max = n;
+  }
+  return max + 1;
+}
+
+export function countPaidMonths(payment?: MemberYearPayment): number {
+  if (!payment?.months) return 0;
+  return MONTH_KEYS.reduce((acc, k) => acc + (payment.months[k] ? 1 : 0), 0);
+}
+
+export function getInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function compressImageFileToDataUrl(
+  fileOrBlob: Blob,
+  maxWidth = 360,
+  maxHeight = 360,
+  quality = 0.78,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Image read failed'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Image decode failed'));
+      img.onload = () => {
+        let { width, height } = img;
+        const ratio = Math.min(maxWidth / width, maxHeight / height, 1);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable'));
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        if (dataUrl.length > 420000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(fileOrBlob);
+  });
+}
+
+// German number in words for official Zuwendungsbestätigung amount line
+export function amountToGermanWords(amount: number): string {
+  const euros = Math.floor(Math.max(0, amount));
+  const cents = Math.round((Math.max(0, amount) - euros) * 100);
+
+  const units = ['', 'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun'];
+  const teens = [
+    'zehn', 'elf', 'zwölf', 'dreizehn', 'vierzehn',
+    'fünfzehn', 'sechzehn', 'siebzehn', 'achtzehn', 'neunzehn',
+  ];
+  const tens = ['', '', 'zwanzig', 'dreißig', 'vierzig', 'fünfzig', 'sechzig', 'siebzig', 'achtzig', 'neunzig'];
+
+  const under1000 = (n: number): string => {
+    if (n === 0) return '';
+    if (n < 10) return units[n];
+    if (n < 20) return teens[n - 10];
+    if (n < 100) {
+      const t = Math.floor(n / 10);
+      const u = n % 10;
+      if (u === 0) return tens[t];
+      return `${u === 1 ? 'ein' : units[u]}und${tens[t]}`;
+    }
+    const h = Math.floor(n / 100);
+    const rest = n % 100;
+    const hWord = h === 1 ? 'einhundert' : `${units[h]}hundert`;
+    return `${hWord}${under1000(rest)}`;
+  };
+
+  let words = 'null';
+  if (euros > 0) {
+    const thousands = Math.floor(euros / 1000);
+    const rem = euros % 1000;
+    const thPart =
+      thousands === 0 ? '' : thousands === 1 ? 'eintausend' : `${under1000(thousands)}tausend`;
+    words = `${thPart}${under1000(rem)}`;
+  }
+
+  const capitalized = words.charAt(0).toUpperCase() + words.slice(1);
+  return cents > 0
+    ? `${capitalized} Euro und ${String(cents).padStart(2, '0')} Cent`
+    : `${capitalized} Euro`;
+}
+
+export function triggerFileDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

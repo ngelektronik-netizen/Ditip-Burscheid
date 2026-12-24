@@ -1,0 +1,299 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized association board member or treasurer granted write access to private Gemeinde records.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["developer", "admin", "manager", "treasurer", "kassa", "board"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Member login request pending or approved by Admin with per-page view allowlist.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "requestedRole": { "type": "string", "maxLength": 40 },
+        "requestedPages": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "allowedPages": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "status", "allowedPages", "createdAt", "updatedAt"]
+    },
+    "ThemeConfig": {
+      "title": "ThemeConfig",
+      "description": "Per-page and per-field color palette, opacity, text color, and border width preferences.",
+      "type": "object",
+      "properties": {
+        "pages": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pages", "updatedAt"]
+    },
+    "PublicConfig": {
+      "title": "PublicConfig",
+      "description": "Publicly readable association contact data, opening hours, and daily prayer times (no personal PII).",
+      "type": "object",
+      "properties": {
+        "clubName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "legalName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "street": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "postalCity": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "publicEmail": { "type": "string", "maxLength": 160 },
+        "openingHours": { "type": "string", "maxLength": 240 },
+        "iban": { "type": "string", "maxLength": 64 },
+        "bic": { "type": "string", "maxLength": 32 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "funeralFundNote": { "type": "string", "maxLength": 600 },
+        "prayerCity": { "type": "string", "maxLength": 80 },
+        "prayerTimes": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clubName", "legalName", "street", "postalCity", "phone", "prayerTimes", "updatedAt"]
+    },
+    "PrivateConfig": {
+      "title": "PrivateConfig",
+      "description": "Board-only tax and registry metadata used on official Finanzamt Zuwendungsbestätigung PDFs.",
+      "type": "object",
+      "properties": {
+        "steuernummer": { "type": "string", "maxLength": 80 },
+        "finanzamt": { "type": "string", "maxLength": 160 },
+        "vereinsregister": { "type": "string", "maxLength": 80 },
+        "amtsgericht": { "type": "string", "maxLength": 120 },
+        "freistellungDatum": { "type": "string", "maxLength": 40 },
+        "freistellungZeitraum": { "type": "string", "maxLength": 80 },
+        "beguenstigterZweck": { "type": "string", "maxLength": 240 },
+        "satzungDatum": { "type": "string", "maxLength": 40 },
+        "vorsitzenderName": { "type": "string", "maxLength": 120 },
+        "kassiererName": { "type": "string", "maxLength": 120 },
+        "imamName": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Public digital noticeboard item for mosque news, programs, and announcements.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["news", "event", "prayer", "kermes", "youth", "urgent"] },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "pinned": { "type": "boolean" },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "date", "pinned", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CommunityEvent": {
+      "title": "CommunityEvent",
+      "description": "Public calendar event for community gatherings, kermes, courses, and general assembly.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["religious", "kermes", "youth", "women", "meeting", "education"] },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "date", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Private association member record containing personal contact PII and contribution settings.",
+      "type": "object",
+      "properties": {
+        "memberNo": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "sortKey": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "maxLength": 240 },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 160 },
+        "joinDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "family", "honorary", "inactive"] },
+        "monthlyFee": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bank"] },
+        "biography": { "type": "string", "maxLength": 2000 },
+        "hasPhoto": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "sortKey", "status", "monthlyFee", "paymentMethod", "hasPhoto", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MemberPhoto": {
+      "title": "MemberPhoto",
+      "description": "Isolated compressed portrait thumbnail for a member so member list queries stay lightweight.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataUrl": { "type": "string", "maxLength": 250000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "dataUrl", "updatedAt"]
+    },
+    "MemberYearPayment": {
+      "title": "MemberYearPayment",
+      "description": "Jan-Dez monthly Ja/Nein contribution matrix for one member and one fiscal year.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "number" },
+        "months": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "year", "months", "updatedAt"]
+    },
+    "CashTransaction": {
+      "title": "CashTransaction",
+      "description": "Income or expense entry in the association Kasse ledger.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "tea_house",
+            "contribution_cash",
+            "contribution_bank",
+            "donation",
+            "kermes_sales",
+            "other_income",
+            "canteen_expense",
+            "building_expense",
+            "staff_expense",
+            "admin_expense",
+            "education_expense",
+            "other_expense"
+          ]
+        },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "year": { "type": "number" },
+        "month": { "type": "number" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bank"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "personName": { "type": "string", "maxLength": 140 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 800 },
+        "receiptId": { "type": "string", "maxLength": 128 },
+        "receiptNo": { "type": "string", "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "category", "date", "year", "month", "amount", "paymentMethod", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReceiptRecord": {
+      "title": "ReceiptRecord",
+      "description": "Captured Quittung/Kassenbon image record stored separately for PDF export and Steuerberater proof.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNo": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "year": { "type": "number" },
+        "category": { "type": "string", "maxLength": 60 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 240 },
+        "imageDataUrl": { "type": "string", "maxLength": 450000 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "date", "year", "amount", "imageDataUrl", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SyncLog": {
+      "title": "SyncLog",
+      "description": "Record of explicit save/backup synchronization attempts with GitHub.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["success", "exported", "unconfigured", "error"] },
+        "commitSha": { "type": "string", "maxLength": 80 },
+        "targetRepo": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "memberCount": { "type": "number" },
+        "txCount": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["status", "memberCount", "txCount", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized board/treasurer accounts."
+    },
+    "/accessRequests/{uid}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Member login requests pending or approved by Admin with per-page view allowlist."
+    },
+    "/themeConfig/{docId}": {
+      "schema": { "$ref": "#/entities/ThemeConfig" },
+      "description": "Per-page and per-field color palette, opacity, text color, and border width preferences."
+    },
+    "/publicConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PublicConfig" },
+      "description": "Public mosque contact details, opening hours, IBAN, and prayer times."
+    },
+    "/privateConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateConfig" },
+      "description": "Private Finanzamt tax number, registry number, and board names for PDF certificates."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Digital noticeboard announcements."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CommunityEvent" },
+      "description": "Community events calendar."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Private member directory with PII and contribution settings."
+    },
+    "/memberPhotos/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberPhoto" },
+      "description": "Private member portrait thumbnails."
+    },
+    "/memberPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/MemberYearPayment" },
+      "description": "Per-member per-year Jan-Dez payment status matrix."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/CashTransaction" },
+      "description": "Private association Kasse ledger entries (income & expense)."
+    },
+    "/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/ReceiptRecord" },
+      "description": "Private receipt/Kassenbon photos linked to expense entries for PDF export."
+    },
+    "/syncLogs/{syncId}": {
+      "schema": { "$ref": "#/entities/SyncLog" },
+      "description": "Audit log of save and GitHub backup synchronization actions."
+    }
+  }
+}

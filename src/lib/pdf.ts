@@ -1,0 +1,863 @@
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import {
+  type CashTransaction,
+  INCOME_CATEGORIES,
+  type Member,
+  type MemberYearPayment,
+  MONTH_KEYS,
+  type PrivateConfig,
+  type PublicConfig,
+  type ReceiptRecord,
+} from '../types';
+import { amountToGermanWords, formatCurrencyPlain, formatDateDisplay, triggerFileDownload } from './format';
+
+// jsPDF standard Helvetica handles Latin-1 (German ä, ö, ü, ß, €) cleanly.
+// Transliterate Turkish-only glyphs (ş, ğ, ı, İ) so no garbled boxes appear in PDF output.
+function pdfSafe(text: string | undefined | null): string {
+  if (!text) return '';
+  return String(text)
+    .replace(/ğ/g, 'g')
+    .replace(/Ğ/g, 'G')
+    .replace(/ş/g, 's')
+    .replace(/Ş/g, 'S')
+    .replace(/ı/g, 'i')
+    .replace(/İ/g, 'I')
+    .replace(/€/g, 'EUR')
+    .replace(/[–—]/g, '-')
+    .replace(/[“”„]/g, '"')
+    .replace(/[’‘]/g, "'");
+}
+
+let cachedLogoDataUrl: string | null = null;
+let cachedMosqueHeaderDataUrl: string | null = null;
+let cachedStampDataUrl: string | null = null;
+
+async function fetchImageAsDataUrl(path: string): Promise<string | null> {
+  try {
+    const resp = await fetch(path);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function getLogoDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl) return cachedLogoDataUrl;
+  cachedLogoDataUrl = await fetchImageAsDataUrl('/assets/ditib-logo.png');
+  return cachedLogoDataUrl;
+}
+
+async function getMosqueHeaderDataUrl(): Promise<string | null> {
+  if (cachedMosqueHeaderDataUrl) return cachedMosqueHeaderDataUrl;
+  cachedMosqueHeaderDataUrl = await fetchImageAsDataUrl('/assets/ditib-mosque-header.png');
+  return cachedMosqueHeaderDataUrl;
+}
+
+async function getStampDataUrl(): Promise<string | null> {
+  if (cachedStampDataUrl) return cachedStampDataUrl;
+  cachedStampDataUrl = await fetchImageAsDataUrl('/assets/ditib-burscheid-stamp.png');
+  return cachedStampDataUrl;
+}
+
+async function addPdfLetterhead(
+  doc: jsPDF,
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+  documentTitle: string,
+  subtitle?: string,
+): Promise<number> {
+  const logo = await getLogoDataUrl();
+  if (logo) {
+    doc.addImage(logo, 'PNG', 15, 12, 34, 19);
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(20, 24, 31);
+  doc.text(pdfSafe(publicConfig.clubName), 54, 17);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(70, 78, 90);
+  doc.text(pdfSafe(publicConfig.legalName), 54, 22);
+  doc.text(
+    pdfSafe(`${publicConfig.street}, ${publicConfig.postalCity} · Tel.: ${publicConfig.phone}`),
+    54,
+    26.5,
+  );
+  if (privateConfig?.steuernummer || privateConfig?.finanzamt) {
+    doc.text(
+      pdfSafe(
+        `Finanzamt: ${privateConfig.finanzamt || '-'} · St.-Nr.: ${privateConfig.steuernummer || '-'}`,
+      ),
+      54,
+      31,
+    );
+  }
+
+  // Crimson hairline rule
+  doc.setDrawColor(200, 16, 24);
+  doc.setLineWidth(0.6);
+  doc.line(15, 36, 195, 36);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(20, 24, 31);
+  doc.text(pdfSafe(documentTitle), 15, 45);
+
+  if (subtitle) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(90, 98, 110);
+    doc.text(pdfSafe(subtitle), 15, 50.5);
+    return 57;
+  }
+
+  return 52;
+}
+
+const DE_CATEGORY_LABELS: Record<string, string> = {
+  tea_house: 'Teehaus / Cay Ocagi',
+  contribution_cash: 'Mitgliedsbeitrag (Bar)',
+  contribution_bank: 'Mitgliedsbeitrag (Bank)',
+  donation: 'Spende',
+  kermes_sales: 'Verkauf & Kermes',
+  other_income: 'Sonstige Einnahmen',
+  canteen_expense: 'Kantine / Teehaus',
+  building_expense: 'Gebaeude & Betrieb',
+  staff_expense: 'Personal / Imam',
+  admin_expense: 'Buero & Steuerberater',
+  education_expense: 'Bildung & Veranstaltungen',
+  other_expense: 'Sonstige Ausgaben',
+};
+
+export async function generateReceiptPdf(
+  receipt: {
+    receiptNo?: string;
+    date: string;
+    category: string;
+    amount: number;
+    description?: string;
+    imageDataUrl: string;
+  },
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+  downloadName?: string,
+): Promise<Blob> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    'Belegnachweis / Quittung (Kassenbon)',
+    `Ausgestellt fuer Steuerberater / Finanzamt · Erstellt am ${formatDateDisplay(
+      new Date().toISOString().slice(0, 10),
+      'de',
+    )}`,
+  );
+
+  autoTable(doc, {
+    startY: yStart,
+    margin: { left: 15, right: 15 },
+    theme: 'grid',
+    styles: { fontSize: 9.5, cellPadding: 3, textColor: [20, 24, 31] },
+    headStyles: { fillColor: [241, 243, 246], textColor: [20, 24, 31], fontStyle: 'bold' },
+    head: [['Beleg-Nr.', 'Datum', 'Kategorie', 'Betrag']],
+    body: [
+      [
+        pdfSafe(receipt.receiptNo || '-'),
+        pdfSafe(formatDateDisplay(receipt.date, 'de')),
+        pdfSafe(DE_CATEGORY_LABELS[receipt.category] || receipt.category),
+        pdfSafe(formatCurrencyPlain(receipt.amount).replace('€', 'EUR')),
+      ],
+    ],
+  });
+
+  const afterTableY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? yStart + 20;
+
+  if (receipt.description) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(40, 46, 56);
+    doc.text(pdfSafe(`Beschreibung: ${receipt.description}`), 15, afterTableY + 8);
+  }
+
+  // Fit receipt image cleanly within remaining A4 height
+  const imgTop = afterTableY + (receipt.description ? 14 : 8);
+  const maxW = 180;
+  const maxH = Math.max(80, 275 - imgTop);
+
+  try {
+    const imgProps = doc.getImageProperties(receipt.imageDataUrl);
+    const ratio = Math.min(maxW / imgProps.width, maxH / imgProps.height);
+    const drawW = imgProps.width * ratio;
+    const drawH = imgProps.height * ratio;
+    const drawX = 15 + (maxW - drawW) / 2;
+    doc.setDrawColor(210, 214, 220);
+    doc.rect(drawX - 1, imgTop - 1, drawW + 2, drawH + 2);
+    doc.addImage(receipt.imageDataUrl, 'JPEG', drawX, imgTop, drawW, drawH);
+  } catch {
+    doc.text('Belegbild konnte nicht eingebettet werden.', 15, imgTop + 10);
+  }
+
+  doc.setFontSize(8);
+  doc.setTextColor(120, 126, 136);
+  doc.text(
+    pdfSafe(`${publicConfig.legalName} · ${publicConfig.street}, ${publicConfig.postalCity}`),
+    15,
+    287,
+  );
+
+  const blob = doc.output('blob');
+  if (downloadName) {
+    triggerFileDownload(blob, downloadName);
+  }
+  return blob;
+}
+
+export async function generateReceiptBundlePdf(
+  receipts: ReceiptRecord[],
+  year: number,
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+): Promise<void> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const sorted = [...receipts].sort((a, b) => a.date.localeCompare(b.date));
+
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    `Belegsammlung ${year} (Quittungen / Kassenbons)`,
+    `Gesamtanzahl Belege: ${sorted.length} · Fuer Steuerberater und Finanzamt`,
+  );
+
+  autoTable(doc, {
+    startY: yStart,
+    margin: { left: 15, right: 15 },
+    theme: 'striped',
+    styles: { fontSize: 9, cellPadding: 2.5 },
+    headStyles: { fillColor: [20, 24, 31], textColor: [255, 255, 255] },
+    head: [['Nr.', 'Beleg-Nr.', 'Datum', 'Kategorie', 'Beschreibung', 'Betrag']],
+    body: sorted.map((r, idx) => [
+      String(idx + 1),
+      pdfSafe(r.receiptNo || '-'),
+      formatDateDisplay(r.date, 'de'),
+      pdfSafe(DE_CATEGORY_LABELS[r.category || ''] || r.category || '-'),
+      pdfSafe(r.description || '-'),
+      pdfSafe(formatCurrencyPlain(r.amount).replace('€', 'EUR')),
+    ]),
+  });
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    const r = sorted[i];
+    doc.addPage();
+    const topY = await addPdfLetterhead(
+      doc,
+      publicConfig,
+      privateConfig,
+      `Beleg ${i + 1} / ${sorted.length} · ${r.receiptNo || 'Ohne Nr.'}`,
+      `${formatDateDisplay(r.date, 'de')} · ${DE_CATEGORY_LABELS[r.category || ''] || r.category || ''} · ${formatCurrencyPlain(r.amount).replace('€', 'EUR')}`,
+    );
+    if (r.description) {
+      doc.setFontSize(9.5);
+      doc.setTextColor(40, 46, 56);
+      doc.text(pdfSafe(`Beschreibung: ${r.description}`), 15, topY + 2);
+    }
+    const imgTop = topY + (r.description ? 8 : 2);
+    const maxW = 180;
+    const maxH = 272 - imgTop;
+    try {
+      const imgProps = doc.getImageProperties(r.imageDataUrl);
+      const ratio = Math.min(maxW / imgProps.width, maxH / imgProps.height);
+      const drawW = imgProps.width * ratio;
+      const drawH = imgProps.height * ratio;
+      const drawX = 15 + (maxW - drawW) / 2;
+      doc.setDrawColor(210, 214, 220);
+      doc.rect(drawX - 1, imgTop - 1, drawW + 2, drawH + 2);
+      doc.addImage(r.imageDataUrl, 'JPEG', drawX, imgTop, drawW, drawH);
+    } catch {
+      doc.text('Bild konnte nicht dargestellt werden.', 15, imgTop + 10);
+    }
+  }
+
+  doc.save(`Ditib-Burscheid-Belegsammlung-${year}.pdf`);
+}
+
+export async function generateMemberTaxPdf(
+  member: Member,
+  year: number,
+  payment: MemberYearPayment | undefined,
+  memberContribTxs: CashTransaction[],
+  memberDonationTxs: CashTransaction[],
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+): Promise<void> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  const paidMonths = MONTH_KEYS.filter((k) => Boolean(payment?.months?.[k]));
+  const matrixContribTotal = paidMonths.length * (member.monthlyFee || 0);
+  const ledgerContribTotal = memberContribTxs.reduce((s, t) => s + t.amount, 0);
+  const effectiveContribTotal = Math.max(matrixContribTotal, ledgerContribTotal);
+  const donationTotal = memberDonationTxs.reduce((s, t) => s + t.amount, 0);
+  const grandTotal = effectiveContribTotal + donationTotal;
+
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    'Bestaetigung ueber Geldzuwendungen / Mitgliedsbeitraege',
+    `im Sinne des § 10b des Einkommensteuergesetzes (Kalenderjahr ${year})`,
+  );
+
+  // Recipient block (Zuwendender)
+  doc.setDrawColor(210, 214, 220);
+  doc.setFillColor(248, 249, 250);
+  doc.rect(15, yStart, 180, 24, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(95, 102, 112);
+  doc.text('Name und Anschrift des Zuwendenden (Mitglied):', 19, yStart + 6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(20, 24, 31);
+  doc.text(pdfSafe(member.fullName), 19, yStart + 12.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text(
+    pdfSafe(`${member.address || 'Anschrift nicht hinterlegt'}${member.memberNo ? ` · Mitglieds-Nr.: ${member.memberNo}` : ''}`),
+    19,
+    yStart + 18.5,
+  );
+
+  // Amount summary box
+  const amtY = yStart + 30;
+  doc.setDrawColor(200, 16, 24);
+  doc.setLineWidth(0.4);
+  doc.rect(15, amtY, 180, 20);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(95, 102, 112);
+  doc.text('Betrag in Ziffern', 19, amtY + 6);
+  doc.text('Betrag in Buchstaben', 72, amtY + 6);
+  doc.text('Zeitraum', 162, amtY + 6);
+
+  doc.setFontSize(12);
+  doc.setTextColor(20, 24, 31);
+  doc.text(pdfSafe(formatCurrencyPlain(grandTotal).replace('€', 'EUR')), 19, amtY + 14);
+  doc.setFontSize(9.5);
+  doc.text(pdfSafe(amountToGermanWords(grandTotal)), 72, amtY + 14, { maxWidth: 85 });
+  doc.text(pdfSafe(`01.01. - 31.12.${year}`), 162, amtY + 14);
+
+  // Breakdown table
+  const rows: Array<[string, string, string, string]> = [];
+  rows.push([
+    'Mitgliedsbeitrag',
+    pdfSafe(
+      paidMonths.length > 0
+        ? `Bezahlte Monate: ${paidMonths.join(', ')} (${member.paymentMethod === 'cash' ? 'Bar' : 'Bank'})`
+        : 'Beitraege lt. Kassenbuch',
+    ),
+    String(year),
+    pdfSafe(formatCurrencyPlain(effectiveContribTotal).replace('€', 'EUR')),
+  ]);
+
+  memberDonationTxs.forEach((tx) => {
+    rows.push([
+      'Spende',
+      pdfSafe(`${tx.description || 'Allgemeine Spende'}${tx.notes ? ` (${tx.notes})` : ''}`),
+      formatDateDisplay(tx.date, 'de'),
+      pdfSafe(formatCurrencyPlain(tx.amount).replace('€', 'EUR')),
+    ]);
+  });
+
+  if (memberDonationTxs.length === 0) {
+    rows.push(['Spende', 'Keine gesonderten Spenden verbucht', String(year), '0,00 EUR']);
+  }
+
+  autoTable(doc, {
+    startY: amtY + 26,
+    margin: { left: 15, right: 15 },
+    theme: 'grid',
+    styles: { fontSize: 9, cellPadding: 3, textColor: [20, 24, 31] },
+    headStyles: { fillColor: [241, 243, 246], textColor: [20, 24, 31], fontStyle: 'bold' },
+    head: [['Art der Zuwendung', 'Hinweis / Zeitraum', 'Datum / Jahr', 'Betrag']],
+    body: rows,
+    foot: [['Gesamtbetrag', '', '', pdfSafe(formatCurrencyPlain(grandTotal).replace('€', 'EUR'))]],
+    footStyles: { fillColor: [253, 242, 242], textColor: [20, 24, 31], fontStyle: 'bold' },
+  });
+
+  const afterTableY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? amtY + 65;
+
+  // Official legal text for German Finanzamt
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(55, 62, 72);
+
+  const legalParagraphs = [
+    `Es wird bestaetigt, dass die Zuwendung nur zur Foerderung (${pdfSafe(
+      privateConfig?.beguenstigterZweck || 'der Religion sowie mildtaetiger und kultureller Zwecke',
+    )}) verwendet wird.`,
+    `Wir sind wegen Foerderung gemeinnuetziger Zwecke nach dem Freistellungsbescheid des ${pdfSafe(
+      privateConfig?.finanzamt || 'Finanzamt Leverkusen',
+    )}, St.-Nr. ${pdfSafe(privateConfig?.steuernummer || '______________')}, vom ${pdfSafe(
+      privateConfig?.freistellungDatum || '__________'
+    )} fuer den letzten Veranlagungszeitraum ${pdfSafe(
+      privateConfig?.freistellungZeitraum || '__________'
+    )} nach § 5 Abs. 1 Nr. 9 des Koerperschaftsteuergesetzes von der Koerperschaftsteuer befreit.`,
+    `Vereinsregister: ${pdfSafe(privateConfig?.vereinsregister || '__________')} (${pdfSafe(
+      privateConfig?.amtsgericht || 'Amtsgericht Koeln'
+    )}). Satzung vom: ${pdfSafe(privateConfig?.satzungDatum || '__________')}.`,
+    'Hinweis: Diese Bescheinigung dient als Nachweis fuer die Steuererklaerung beim Finanzamt. Bitte pruefen Sie vor der Einreichung die eingetragenen Freistellungsdaten und unterschreiben Sie im Original.',
+  ];
+
+  let textY = afterTableY + 10;
+  for (const para of legalParagraphs) {
+    const lines = doc.splitTextToSize(para, 180) as string[];
+    doc.text(lines, 15, textY);
+    textY += lines.length * 4.2 + 3.5;
+  }
+
+  // Signature lines
+  const sigY = Math.max(textY + 16, 240);
+  doc.setDrawColor(120, 126, 136);
+  doc.setLineWidth(0.3);
+  doc.line(15, sigY, 90, sigY);
+  doc.line(115, sigY, 195, sigY);
+
+  doc.setFontSize(8.5);
+  doc.setTextColor(70, 78, 90);
+  doc.text(
+    pdfSafe(`Burscheid, den ${formatDateDisplay(new Date().toISOString().slice(0, 10), 'de')}`),
+    15,
+    sigY + 5,
+  );
+  doc.text(pdfSafe('Ort, Datum'), 15, sigY + 9);
+
+  doc.text(
+    pdfSafe(
+      `${privateConfig?.vorsitzenderName || '1. Vorsitzender'} / ${privateConfig?.kassiererName || 'Kassierer'}`,
+    ),
+    115,
+    sigY + 5,
+  );
+  doc.text('Unterschrift des Vereins / Stempel', 115, sigY + 9);
+
+  doc.setFontSize(7.5);
+  doc.setTextColor(125, 132, 142);
+  doc.text(
+    pdfSafe(`${publicConfig.legalName} · ${publicConfig.street}, ${publicConfig.postalCity} · Tel. ${publicConfig.phone}`),
+    15,
+    287,
+  );
+
+  const safeFile = member.fullName.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`Zuwendungsbestaetigung-${safeFile}-${year}.pdf`);
+}
+
+export async function generateSteuerberaterReportPdf(
+  year: number,
+  monthFilter: number | 'all',
+  transactions: CashTransaction[],
+  receipts: ReceiptRecord[],
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+): Promise<void> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const periodLabel =
+    monthFilter === 'all'
+      ? `Gesamtjahr ${year}`
+      : `${String(monthFilter).padStart(2, '0')}/${year}`;
+
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    `Einnahmen-Ueberschuss-Rechnung (EUeR) · ${periodLabel}`,
+    `Kassenbericht fuer Steuerberater / Finanzamt · Erstellt am ${formatDateDisplay(
+      new Date().toISOString().slice(0, 10),
+      'de',
+    )}`,
+  );
+
+  const incomes = transactions.filter((t) => t.type === 'income');
+  const expenses = transactions.filter((t) => t.type === 'expense');
+
+  const totalIncome = incomes.reduce((s, t) => s + t.amount, 0);
+  const totalExpense = expenses.reduce((s, t) => s + t.amount, 0);
+  const net = totalIncome - totalExpense;
+  const cashIn = incomes.filter((t) => t.paymentMethod === 'cash').reduce((s, t) => s + t.amount, 0);
+  const bankIn = incomes.filter((t) => t.paymentMethod === 'bank').reduce((s, t) => s + t.amount, 0);
+  const cashOut = expenses.filter((t) => t.paymentMethod === 'cash').reduce((s, t) => s + t.amount, 0);
+  const bankOut = expenses.filter((t) => t.paymentMethod === 'bank').reduce((s, t) => s + t.amount, 0);
+
+  // KPI Overview Table
+  autoTable(doc, {
+    startY: yStart,
+    margin: { left: 15, right: 15 },
+    theme: 'grid',
+    styles: { fontSize: 9.5, cellPadding: 3 },
+    headStyles: { fillColor: [20, 24, 31], textColor: [255, 255, 255] },
+    head: [['Kennzahl', 'Bar (Kasse)', 'Bank (Konto)', 'Gesamt']],
+    body: [
+      [
+        'Einnahmen',
+        pdfSafe(formatCurrencyPlain(cashIn).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(bankIn).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(totalIncome).replace('€', 'EUR')),
+      ],
+      [
+        'Ausgaben',
+        pdfSafe(formatCurrencyPlain(cashOut).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(bankOut).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(totalExpense).replace('€', 'EUR')),
+      ],
+      [
+        'Jahresergebnis / Saldo',
+        pdfSafe(formatCurrencyPlain(cashIn - cashOut).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(bankIn - bankOut).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(net).replace('€', 'EUR')),
+      ],
+    ],
+  });
+
+  // Category Breakdown
+  const catMap = new Map<string, { type: string; amount: number; count: number }>();
+  transactions.forEach((t) => {
+    const cur = catMap.get(t.category) ?? { type: t.type, amount: 0, count: 0 };
+    cur.amount += t.amount;
+    cur.count += 1;
+    catMap.set(t.category, cur);
+  });
+
+  const catBody: Array<[string, string, string, string]> = [];
+  for (const cat of INCOME_CATEGORIES) {
+    const row = catMap.get(cat);
+    if (row) {
+      catBody.push([
+        'Einnahme',
+        pdfSafe(DE_CATEGORY_LABELS[cat] || cat),
+        String(row.count),
+        pdfSafe(formatCurrencyPlain(row.amount).replace('€', 'EUR')),
+      ]);
+    }
+  }
+  for (const [cat, row] of catMap.entries()) {
+    if (row.type === 'expense') {
+      catBody.push([
+        'Ausgabe',
+        pdfSafe(DE_CATEGORY_LABELS[cat] || cat),
+        String(row.count),
+        pdfSafe(`-${formatCurrencyPlain(row.amount).replace('€', 'EUR')}`),
+      ]);
+    }
+  }
+
+  const afterKpiY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? yStart + 30;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('Aufstellung nach Kategorien', 15, afterKpiY + 9);
+
+  autoTable(doc, {
+    startY: afterKpiY + 12,
+    margin: { left: 15, right: 15 },
+    theme: 'striped',
+    styles: { fontSize: 9, cellPadding: 2.5 },
+    headStyles: { fillColor: [241, 243, 246], textColor: [20, 24, 31], fontStyle: 'bold' },
+    head: [['Art', 'Kategorie', 'Buchungen', 'Summe']],
+    body: catBody.length > 0 ? catBody : [['-', 'Keine Buchungen', '0', '0,00 EUR']],
+  });
+
+  // Full Journal on Page 2
+  doc.addPage();
+  const journalStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    `Buchungsjournal (Einzelbuchungen) · ${periodLabel}`,
+    `Anzahl Buchungen: ${transactions.length} · Belege hinterlegt: ${receipts.length}`,
+  );
+
+  const sortedTxs = [...transactions].sort((a, b) => a.date.localeCompare(b.date));
+  autoTable(doc, {
+    startY: journalStart,
+    margin: { left: 12, right: 12 },
+    theme: 'striped',
+    styles: { fontSize: 7.8, cellPadding: 2 },
+    headStyles: { fillColor: [20, 24, 31], textColor: [255, 255, 255] },
+    head: [['Datum', 'Beleg', 'Art', 'Kategorie', 'Name / Notiz', 'Zahlung', 'Betrag']],
+    body: sortedTxs.map((t) => [
+      formatDateDisplay(t.date, 'de'),
+      pdfSafe(t.receiptNo || (t.receiptId ? 'PDF' : '-')),
+      t.type === 'income' ? 'Ein' : 'Aus',
+      pdfSafe(DE_CATEGORY_LABELS[t.category] || t.category),
+      pdfSafe([t.personName, t.description, t.notes].filter(Boolean).join(' · ').slice(0, 56)),
+      t.paymentMethod === 'cash' ? 'Bar' : 'Bank',
+      pdfSafe(`${t.type === 'expense' ? '-' : ''}${formatCurrencyPlain(t.amount).replace('€', 'EUR')}`),
+    ]),
+  });
+
+  doc.save(`Ditib-Burscheid-Steuerberater-EUeR-${year}${monthFilter === 'all' ? '' : `-M${monthFilter}`}.pdf`);
+}
+
+export function exportTransactionsCsv(transactions: CashTransaction[], year: number): void {
+  const header = [
+    'Datum',
+    'Art',
+    'Kategorie',
+    'Zahlungsart',
+    'Betrag_EUR',
+    'Name_Spender',
+    'Beschreibung',
+    'Notiz',
+    'Beleg_Nr',
+  ];
+  const esc = (v: string | number | undefined) => {
+    const s = String(v ?? '').replace(/"/g, '""');
+    return `"${s}"`;
+  };
+  const lines = [
+    header.join(';'),
+    ...[...transactions]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((t) =>
+        [
+          esc(formatDateDisplay(t.date, 'de')),
+          esc(t.type === 'income' ? 'Einnahme' : 'Ausgabe'),
+          esc(DE_CATEGORY_LABELS[t.category] || t.category),
+          esc(t.paymentMethod === 'cash' ? 'Bar' : 'Bank'),
+          esc((t.type === 'expense' ? -t.amount : t.amount).toFixed(2).replace('.', ',')),
+          esc(t.personName),
+          esc(t.description),
+          esc(t.notes),
+          esc(t.receiptNo),
+        ].join(';'),
+      ),
+  ];
+  // UTF-8 BOM so Excel opens umlauts and Turkish characters cleanly
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  triggerFileDownload(blob, `Ditib-Burscheid-Kassenbuch-${year}.csv`);
+}
+
+export interface BeitragCertificateOptions {
+  member: Member;
+  year: number;
+  amount: number;
+  salutation: 'Herr / Frau' | 'Herr' | 'Frau';
+  issueDate: string; // YYYY-MM-DD
+  chairmanName: string;
+  chairmanTitle: string;
+  includeStamp: boolean;
+  includeMemberId: boolean;
+  signatureDataUrl?: string | null;
+}
+
+export async function generateBeitragCertificatePdf(
+  opts: BeitragCertificateOptions,
+  publicConfig: PublicConfig,
+): Promise<void> {
+  const {
+    member,
+    year,
+    amount,
+    salutation,
+    issueDate,
+    chairmanName,
+    chairmanTitle,
+    includeStamp,
+    includeMemberId,
+    signatureDataUrl,
+  } = opts;
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageW = 297;
+  const marginX = 20;
+
+  const [mosqueImg, stampImg] = await Promise.all([
+    getMosqueHeaderDataUrl(),
+    includeStamp ? getStampDataUrl() : Promise.resolve(null),
+  ]);
+
+  // Navy header colors matching attached DITIB Burscheid certificate
+  const navyR = 11;
+  const navyG = 45;
+  const navyB = 89;
+
+  // Mosque silhouette emblem (top-left)
+  if (mosqueImg) {
+    doc.addImage(mosqueImg, 'PNG', marginX - 2, 11, 56, 31.2);
+  }
+
+  // Association name & address (top-right next to mosque)
+  const headerTextCenterX = 178;
+  doc.setFont('times', 'bold');
+  doc.setFontSize(20.5);
+  doc.setTextColor(navyR, navyG, navyB);
+  doc.text(
+    pdfSafe(publicConfig.legalName || 'DITIB - Tuerkisch Islamischer Kultur Verein e. V.'),
+    headerTextCenterX,
+    26,
+    { align: 'center' },
+  );
+
+  doc.setFont('times', 'normal');
+  doc.setFontSize(14);
+  doc.setTextColor(20, 24, 31);
+  doc.text(
+    pdfSafe(
+      `${publicConfig.street || 'Massiefen 1'}, ${publicConfig.postalCity || '51399 Burscheid'} · Telefon: ${publicConfig.phone || '02174 63646'}`,
+    ),
+    headerTextCenterX,
+    35.5,
+    { align: 'center' },
+  );
+
+  // Horizontal navy rule
+  doc.setDrawColor(navyR, navyG, navyB);
+  doc.setLineWidth(0.9);
+  doc.line(marginX, 46, pageW - marginX, 46);
+
+  // Centered main title
+  doc.setFont('times', 'bold');
+  doc.setFontSize(28);
+  doc.setTextColor(15, 18, 22);
+  doc.text('Bescheinigung über Mitgliedsbeitrag', pageW / 2, 66, { align: 'center' });
+
+  doc.setFontSize(18);
+  doc.text('für das Finanzamt', pageW / 2, 75, { align: 'center' });
+
+  // Body confirmation lines
+  const bodyX = marginX + 2;
+  doc.setFont('times', 'normal');
+  doc.setFontSize(15.5);
+  doc.setTextColor(20, 24, 31);
+  doc.text('Hiermit wird bestätigt, dass der/die', bodyX, 94);
+
+  // Salutation + Member Name on underlined line
+  doc.setFont('times', 'bold');
+  doc.setFontSize(16.5);
+  doc.text(salutation, bodyX, 108);
+  const salutationW = doc.getTextWidth(salutation) + 4;
+  const lineEndNameX = pageW - marginX - 42;
+  doc.setDrawColor(25, 29, 36);
+  doc.setLineWidth(0.45);
+  doc.line(bodyX + salutationW, 109.5, lineEndNameX, 109.5);
+
+  doc.setFont('times', 'bold');
+  doc.setFontSize(16.5);
+  doc.text(pdfSafe(member.fullName), bodyX + salutationW + 4, 107.5);
+
+  if (includeMemberId && member.memberNo) {
+    doc.setFont('times', 'normal');
+    doc.setFontSize(11);
+    doc.setTextColor(85, 92, 102);
+    doc.text(pdfSafe(`(Mitglieds-Nr.: ${member.memberNo})`), lineEndNameX + 3, 107.5);
+    doc.setTextColor(20, 24, 31);
+  }
+
+  // Year & Contribution Amount sentence
+  doc.setFont('times', 'normal');
+  doc.setFontSize(15.5);
+  const yRow1 = 122;
+  const p1 = 'Mitglied unseres Vereins ist und im Jahr ';
+  doc.text(p1, bodyX, yRow1);
+  const xYearStart = bodyX + doc.getTextWidth(p1);
+  const yearLineW = 30;
+  doc.line(xYearStart, yRow1 + 1.5, xYearStart + yearLineW, yRow1 + 1.5);
+  doc.setFont('times', 'bold');
+  doc.text(String(year), xYearStart + yearLineW / 2, yRow1 - 0.3, { align: 'center' });
+
+  doc.setFont('times', 'normal');
+  const p2 = ' einen Mitgliedsbeitrag in Höhe von';
+  doc.text(p2, xYearStart + yearLineW + 1, yRow1);
+
+  const yRow2 = 134;
+  const amtFormatted = new Intl.NumberFormat('de-DE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Math.max(0, amount));
+  const amtLineW = 48;
+  doc.line(bodyX, yRow2 + 1.5, bodyX + amtLineW, yRow2 + 1.5);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(16);
+  doc.text(amtFormatted, bodyX + amtLineW / 2, yRow2 - 0.3, { align: 'center' });
+
+  doc.setFont('times', 'normal');
+  doc.setFontSize(15.5);
+  doc.text(' € geleistet hat.', bodyX + amtLineW + 1, yRow2);
+
+  // Legal tax deductibility paragraph
+  doc.setFontSize(15.5);
+  doc.text(
+    'Der Mitgliedsbeitrag ist nach § 10b Abs. 1 EStG als Sonderausgabe steuerlich absetzbar.',
+    bodyX,
+    149,
+  );
+
+  // Bottom footer: Date (left), Signature (center), Blue Circular Stamp (right)
+  const footerBaseY = 180;
+  const cityLabel = (publicConfig.postalCity || 'Burscheid').replace(/^\d+\s*/, '').trim() || 'Burscheid';
+  doc.setFont('times', 'normal');
+  doc.setFontSize(15);
+  doc.text(
+    pdfSafe(`${cityLabel}, den ${formatDateDisplay(issueDate, 'de')}`),
+    bodyX,
+    footerBaseY - 4,
+  );
+
+  // Center signature line & optional signature image
+  const sigCenterX = pageW / 2 + 6;
+  const sigHalfW = 42;
+  if (signatureDataUrl) {
+    try {
+      const sigProps = doc.getImageProperties(signatureDataUrl);
+      const maxSigW = 68;
+      const maxSigH = 22;
+      const ratio = Math.min(maxSigW / sigProps.width, maxSigH / sigProps.height);
+      const sw = sigProps.width * ratio;
+      const sh = sigProps.height * ratio;
+      doc.addImage(signatureDataUrl, sigDataUrlFormat(signatureDataUrl), sigCenterX - sw / 2, footerBaseY - 2 - sh, sw, sh);
+    } catch {
+      // ignore invalid signature image
+    }
+  }
+  doc.setDrawColor(25, 29, 36);
+  doc.setLineWidth(0.5);
+  doc.line(sigCenterX - sigHalfW, footerBaseY, sigCenterX + sigHalfW, footerBaseY);
+
+  doc.setFont('times', 'bold');
+  doc.setFontSize(15);
+  doc.text(pdfSafe(chairmanName || '1. Vorsitzender'), sigCenterX, footerBaseY + 7.5, {
+    align: 'center',
+  });
+  doc.setFont('times', 'normal');
+  doc.setFontSize(13.5);
+  doc.text(pdfSafe(chairmanTitle || '(1. Vorsitzender)'), sigCenterX, footerBaseY + 14.5, {
+    align: 'center',
+  });
+
+  // Circular blue stamp (right)
+  if (stampImg) {
+    doc.addImage(stampImg, 'PNG', pageW - marginX - 50, 146, 52, 51.5);
+  }
+
+  const safeFile = member.fullName.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`Mitgliedsbeitrag-${safeFile}-${year}.pdf`);
+}
+
+function sigDataUrlFormat(url: string): 'PNG' | 'JPEG' {
+  return url.startsWith('data:image/jpeg') || url.startsWith('data:image/jpg') ? 'JPEG' : 'PNG';
+}

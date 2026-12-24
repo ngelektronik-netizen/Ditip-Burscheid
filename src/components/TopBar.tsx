@@ -1,0 +1,186 @@
+import {
+  LogIn,
+  LogOut,
+  Palette,
+  RefreshCw,
+  Save,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { Translations } from '../i18n';
+import type { AppRole, Language } from '../types';
+
+interface TopBarProps {
+  t: Translations;
+  lang: Language;
+  onChangeLang: (lang: Language) => void;
+  onOpenHome: () => void;
+  onSaveAll: () => void;
+  isSaving: boolean;
+  hasUnsavedChanges: boolean;
+  onRefreshAll: () => void;
+  isRefreshing: boolean;
+  onOpenPalette: () => void;
+  palettePickMode?: boolean;
+  user: User | null;
+  currentRole: AppRole;
+  onOpenLoginModal: () => void;
+  onSignOut: () => void;
+}
+
+const ROLE_LABELS: Record<Language, Record<AppRole, string>> = {
+  tr: {
+    developer: 'Geliştirici',
+    admin: 'Yönetici',
+    manager: 'Kurul',
+    treasurer: 'Muhasip',
+    member: 'Üye',
+    guest: 'Giriş',
+  },
+  de: {
+    developer: 'Entwickler',
+    admin: 'Admin',
+    manager: 'Vorstand',
+    treasurer: 'Kassenwart',
+    member: 'Mitglied',
+    guest: 'Anmelden',
+  },
+  ar: {
+    developer: 'مطوّر',
+    admin: 'مدير',
+    manager: 'إدارة',
+    treasurer: 'محاسب',
+    member: 'عضو',
+    guest: 'دخول',
+  },
+};
+
+export function TopBar({
+  t,
+  lang,
+  onChangeLang,
+  onOpenHome,
+  onSaveAll,
+  isSaving,
+  hasUnsavedChanges,
+  onRefreshAll,
+  isRefreshing,
+  onOpenPalette,
+  palettePickMode,
+  user,
+  currentRole,
+  onOpenLoginModal,
+  onSignOut,
+}: TopBarProps) {
+  return (
+    <header className="no-print sticky top-0 z-40 bg-white border-b border-[#E2E5E9]">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Brand */}
+        <button
+          type="button"
+          onClick={onOpenHome}
+          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1.5 py-1 hover:bg-[#F8F9FA]"
+        >
+          <img
+            src="/assets/ditib-logo.png"
+            alt="DITIB"
+            className="h-7 w-auto object-contain shrink-0"
+            referrerPolicy="no-referrer"
+          />
+          <span className="font-heading text-base font-bold tracking-tight text-[#14181F] whitespace-nowrap">
+            Ditib-Burscheid
+          </span>
+        </button>
+
+        {/* Actions: Language · Palette · Circular Refresh · Rounded Save · Login/Role */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Language selector */}
+          <div
+            className="flex items-center border border-[#E2E5E9] bg-[#F8F9FA] rounded-xl p-0.5"
+            role="group"
+            aria-label="Language"
+          >
+            {(['tr', 'de', 'ar'] as Language[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => onChangeLang(code)}
+                className={`px-2 py-1 text-[11px] font-semibold uppercase rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  lang === code
+                    ? 'bg-[#14181F] text-white'
+                    : 'text-[#525B68] hover:text-[#14181F]'
+                }`}
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+          </div>
+
+          {/* Click-to-pick Color Palette icon button */}
+          <button
+            type="button"
+            onClick={onOpenPalette}
+            aria-pressed={Boolean(palettePickMode)}
+            title={lang === 'de' ? 'Farbpalette (klicken & Bereich wählen)' : lang === 'ar' ? 'لوحة الألوان' : 'Renk Paleti (tıklayıp alan seçin)'}
+            className={`w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 cursor-pointer ${
+              palettePickMode
+                ? 'bg-[#C81018] text-white border-[#C81018]'
+                : 'text-[#14181F] bg-white border-[#E2E5E9] hover:border-[#C81018] hover:text-[#C81018]'
+            }`}
+          >
+            <Palette className="w-4 h-4" />
+          </button>
+
+          {/* Circular Refresh button (Aktualisierung button yuvarlak!) */}
+          <button
+            type="button"
+            onClick={onRefreshAll}
+            disabled={isRefreshing}
+            title={t.refreshBtn}
+            aria-label={t.refreshBtn}
+            className="w-10 h-10 rounded-full inline-flex items-center justify-center text-[#14181F] bg-white border border-[#E2E5E9] hover:bg-[#F1F3F6] hover:border-[#14181F] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+          </button>
+
+          {/* Global Save (Speichern + GitHub Sync) button with rounded corners */}
+          <button
+            type="button"
+            onClick={onSaveAll}
+            disabled={isSaving}
+            title={`${t.saveBtn} + ${t.githubSyncLabel}`}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+              hasUnsavedChanges
+                ? 'bg-[#C81018] hover:bg-[#A10D13]'
+                : 'bg-[#14181F] hover:bg-[#C81018]'
+            }`}
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{isSaving ? t.savingBtn : t.saveBtn}</span>
+          </button>
+
+          {/* Always-visible Role / Login button */}
+          <button
+            type="button"
+            onClick={onOpenLoginModal}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogIn className="w-3.5 h-3.5 text-[#C81018]" />
+            <span>{user ? ROLE_LABELS[lang][currentRole] : ROLE_LABELS[lang].guest}</span>
+          </button>
+
+          {user && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={t.signOutBtn}
+              aria-label={t.signOutBtn}
+              className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-full text-[#525B68] border border-[#E2E5E9] hover:text-[#C81018] hover:bg-[#FDF2F2] transition-colors shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
