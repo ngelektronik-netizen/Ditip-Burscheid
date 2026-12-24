@@ -96,9 +96,9 @@ service cloud.firestore {
         && isOptString(data, 'note', 500)
         && isOptString(data, 'requestedRole', 40)
         && data.status in ['pending', 'approved', 'rejected']
-        && data.allowedPages is list && data.allowedPages.size() <= 10
-        && data.allowedPages.hasOnly(['home', 'board', 'qibla', 'members', 'kasse', 'reports', 'association'])
-        && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 10 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'members', 'kasse', 'reports', 'association'])))
+        && data.allowedPages is list && data.allowedPages.size() <= 12
+        && data.allowedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])
+        && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 12 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -283,6 +283,77 @@ service cloud.firestore {
         && isOptString(data, 'summary', 400)
         && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 100000
         && data.txCount is number && data.txCount >= 0 && data.txCount <= 1000000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLayoutSettings(data) {
+      return data.keys().hasAll(['tabOrder', 'kasseSubOrder', 'committeeOrder', 'years', 'updatedAt'])
+        && data.keys().hasOnly(['tabOrder', 'kasseSubOrder', 'committeeOrder', 'years', 'updatedAt'])
+        && data.tabOrder is list && data.tabOrder.size() >= 1 && data.tabOrder.size() <= 16
+        && data.kasseSubOrder is list && data.kasseSubOrder.size() >= 1 && data.kasseSubOrder.size() <= 10
+        && data.committeeOrder is list && data.committeeOrder.size() >= 1 && data.committeeOrder.size() <= 6
+        && data.years is list && data.years.size() >= 1 && data.years.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHeroMedia(data) {
+      return data.keys().hasAll(['dataUrl', 'height', 'scale', 'fit', 'posY', 'updatedAt'])
+        && data.keys().hasOnly(['dataUrl', 'height', 'scale', 'fit', 'posY', 'updatedAt'])
+        && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 700000
+        && data.height is number && data.height >= 120 && data.height <= 800
+        && data.scale is number && data.scale >= 30 && data.scale <= 300
+        && data.fit in ['cover', 'contain']
+        && data.posY is number && data.posY >= 0 && data.posY <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommitteeMember(data) {
+      return data.keys().hasAll(['group', 'roleTitle', 'fullName', 'sortIndex', 'updatedAt'])
+        && data.keys().hasOnly(['group', 'roleTitle', 'fullName', 'phone', 'email', 'duties', 'photoDataUrl', 'sortIndex', 'updatedAt'])
+        && data.group in ['board', 'audit', 'advisory']
+        && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 120
+        && data.fullName is string && data.fullName.size() <= 140
+        && isOptString(data, 'phone', 60)
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'duties', 1000)
+        && isOptString(data, 'photoDataUrl', 350000)
+        && data.sortIndex is number && data.sortIndex >= 0 && data.sortIndex <= 500
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryPhoto(data) {
+      return data.keys().hasAll(['title', 'category', 'date', 'dataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'date', 'caption', 'dataUrl', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.category in ['mosque', 'event', 'kermes', 'youth', 'community']
+        && isValidDateString(data.date)
+        && isOptString(data, 'caption', 400)
+        && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 700000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPermission(data) {
+      return data.keys().hasAll(['email', 'canApproveLogins', 'pages', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'displayName', 'canApproveLogins', 'pages', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && isOptString(data, 'uid', 128)
+        && isOptString(data, 'displayName', 120)
+        && data.canApproveLogins is bool
+        && data.pages is map && data.pages.size() <= 16
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRevision(data) {
+      return data.keys().hasAll(['timestamp', 'userEmail', 'userName', 'userRole', 'action', 'summary', 'snapshotJson', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['timestamp', 'userEmail', 'userName', 'userRole', 'action', 'summary', 'snapshotJson', 'createdBy', 'createdAt'])
+        && data.timestamp is string && data.timestamp.size() >= 10 && data.timestamp.size() <= 60
+        && data.userEmail is string && data.userEmail.size() <= 180
+        && data.userName is string && data.userName.size() <= 140
+        && data.userRole is string && data.userRole.size() <= 40
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 180
+        && data.summary is string && data.summary.size() <= 500
+        && data.snapshotJson is string && data.snapshotJson.size() >= 2 && data.snapshotJson.size() <= 400000
         && isValidId(data.createdBy)
         && data.createdAt is timestamp;
     }
@@ -495,6 +566,59 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(syncId) && isOwnerEmail();
+    }
+
+    // Public live app settings (layout ordering, active years, home hero image)
+    match /appSettings/{docId} {
+      allow get: if isValidId(docId) && docId in ['layout', 'heroMedia'];
+      allow list: if false;
+      allow create, update: if isValidId(docId) && isManager() && (
+        (docId == 'layout' && isValidLayoutSettings(incoming()) && incoming().updatedAt == request.time)
+        || (docId == 'heroMedia' && isValidHeroMedia(incoming()) && incoming().updatedAt == request.time)
+      );
+      allow delete: if isValidId(docId) && isManager() && docId == 'heroMedia';
+    }
+
+    // Public Committees directory (Vorstand, Denetleme, Danışma)
+    match /committees/{memberId} {
+      allow get: if isValidId(memberId);
+      allow list: if resource.data.group in ['board', 'audit', 'advisory'];
+      allow create, update: if isValidId(memberId) && isManager() && isValidCommitteeMember(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(memberId) && isManager();
+    }
+
+    // Public Photo Gallery (one document per photo for safe sizing)
+    match /galleryPhotos/{photoId} {
+      allow get: if isValidId(photoId);
+      allow list: if resource.data.category in ['mosque', 'event', 'kermes', 'youth', 'community'];
+      allow create, update: if isValidId(photoId) && isManager() && isValidGalleryPhoto(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(photoId) && isManager();
+    }
+
+    // Granular per-user View/Edit permissions & designated approvers
+    match /userPermissions/{permId} {
+      allow get: if isValidId(permId) && isVerified() && (
+        isSuperAdmin() || resource.data.email.lower() == request.auth.token.email.lower()
+      );
+      allow list: if isVerified() && (
+        isSuperAdmin() || resource.data.email.lower() == request.auth.token.email.lower()
+      );
+      allow create, update: if isValidId(permId) && isSuperAdmin() && isValidUserPermission(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(permId) && isSuperAdmin();
+    }
+
+    // Revision history snapshots (SuperAdmin view/restore/delete, Staff create)
+    match /revisions/{revId} {
+      allow get: if isValidId(revId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(revId) && isStaff() && isValidRevision(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(revId) && isSuperAdmin();
     }
   }
 }

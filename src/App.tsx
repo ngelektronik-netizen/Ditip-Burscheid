@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -127,6 +128,45 @@ interface ToastMessage {
   tone: 'success' | 'info' | 'error';
 }
 
+function toSafeDocId(raw: string, prefix = 'doc'): string {
+  const cleaned = raw.trim().toLowerCase().replace(/@/g, '_at_').replace(/[^a-z0-9_-]/g, '_');
+  const full = cleaned ? `${prefix}_${cleaned}` : `${prefix}_${Date.now()}`;
+  return full.slice(0, 120);
+}
+
+async function shrinkDataUrlForFirestore(dataUrl: string, maxChars = 620000): Promise<string> {
+  if (!dataUrl || !dataUrl.startsWith('data:image/') || dataUrl.length <= maxChars) {
+    return dataUrl;
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        let scale = Math.min(1, 1100 / Math.max(img.width, img.height, 1));
+        for (const quality of [0.76, 0.62, 0.48, 0.36]) {
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const candidate = canvas.toDataURL('image/jpeg', quality);
+          if (candidate.length <= maxChars) {
+            resolve(candidate);
+            return;
+          }
+          scale *= 0.8;
+        }
+        resolve(dataUrl.slice(0, maxChars));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('ditib_lang');
@@ -149,6 +189,15 @@ export default function App() {
     }
     return base;
   });
+  const themeSaveTimerRef = useRef<number | null>(null);
+  const heroSaveTimerRef = useRef<number | null>(null);
+  const localThemeDirtyUntilRef = useRef(0);
+  const localHeroDirtyUntilRef = useRef(0);
+  const hasCloudAnnouncementsRef = useRef(false);
+  const hasCloudEventsRef = useRef(false);
+  const hasCloudCommitteesRef = useRef(false);
+  const hasCloudGalleryRef = useRef(false);
+
   const handleAddYear = useCallback((newYear: number) => {
     if (!Number.isFinite(newYear) || newYear < 2000 || newYear > 2100) return;
     setYears((prev) => {
@@ -158,6 +207,15 @@ export default function App() {
         localStorage.setItem('ditib_years_v1', JSON.stringify(next));
       } catch {
         // ignore
+      }
+      if (auth.currentUser && (currentRoleRef.current === 'developer' || currentRoleRef.current === 'admin' || currentRoleRef.current === 'manager')) {
+        void setDoc(doc(db, 'appSettings', 'layout'), {
+          tabOrder: layoutOrderRef.current.tabOrder,
+          kasseSubOrder: layoutOrderRef.current.kasseSubOrder,
+          committeeOrder: layoutOrderRef.current.committeeOrder,
+          years: next,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
       }
       return next;
     });
@@ -247,6 +305,17 @@ export default function App() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  const currentRoleRef = useRef<AppRole>(currentRole);
+  const layoutOrderRef = useRef<LayoutOrderConfig>(layoutOrder);
+  const yearsRef = useRef<number[]>(years);
+  const committeesRef = useRef<CommitteeMember[]>(committees);
+  const galleryPhotosRef = useRef<GalleryPhoto[]>(galleryPhotos);
+  useEffect(() => { currentRoleRef.current = currentRole; }, [currentRole]);
+  useEffect(() => { layoutOrderRef.current = layoutOrder; }, [layoutOrder]);
+  useEffect(() => { yearsRef.current = years; }, [years]);
+  useEffect(() => { committeesRef.current = committees; }, [committees]);
+  useEffect(() => { galleryPhotosRef.current = galleryPhotos; }, [galleryPhotos]);
+
   const t = TRANSLATIONS[lang];
 
   const isSuperAdmin = currentRole === 'developer' || currentRole === 'admin';
@@ -308,6 +377,8 @@ export default function App() {
 
   const recordRevision = useCallback(
     (action: string, summary: string) => {
+      // Strip heavy base64 portraits so revision snapshots stay compact for Firestore
+      const compactCommittees = committees.map(({ photoDataUrl: _p, ...rest }) => rest);
       const entry = createRevisionEntry({
         userEmail: user?.email || 'system',
         userName: user?.displayName || user?.email || 'Sistem',
@@ -317,7 +388,7 @@ export default function App() {
         snapshot: {
           publicConfig,
           privateConfig: isStaff ? privateConfig : undefined,
-          committees,
+          committees: compactCommittees,
           themeMap: themeMap as Record<string, unknown>,
           tabOrder: layoutOrder.tabOrder,
           kasseSubOrder: layoutOrder.kasseSubOrder,
@@ -330,6 +401,23 @@ export default function App() {
         saveRevisions(next);
         return next;
       });
+      if (user && isStaff) {
+        const safeRevId = entry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        const snapshotJson = JSON.stringify(entry.snapshot);
+        if (snapshotJson.length <= 390000) {
+          void setDoc(doc(db, 'revisions', safeRevId), {
+            timestamp: entry.timestamp.slice(0, 60),
+            userEmail: entry.userEmail.slice(0, 180),
+            userName: entry.userName.slice(0, 140),
+            userRole: entry.userRole.slice(0, 40),
+            action: entry.action.slice(0, 180),
+            summary: entry.summary.slice(0, 500),
+            snapshotJson,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
     },
     [
       committees,
@@ -344,14 +432,26 @@ export default function App() {
     ],
   );
 
-  const updateLayoutOrder = useCallback((patch: Partial<LayoutOrderConfig>) => {
-    setLayoutOrder((prev) => {
-      const next = { ...prev, ...patch };
-      saveLayoutOrder(next);
-      return next;
-    });
-    setHasUnsavedChanges(true);
-  }, []);
+  const updateLayoutOrder = useCallback(
+    (patch: Partial<LayoutOrderConfig>) => {
+      setLayoutOrder((prev) => {
+        const next = { ...prev, ...patch };
+        saveLayoutOrder(next);
+        if (auth.currentUser && isManagerOrAbove) {
+          void setDoc(doc(db, 'appSettings', 'layout'), {
+            tabOrder: next.tabOrder,
+            kasseSubOrder: next.kasseSubOrder,
+            committeeOrder: next.committeeOrder,
+            years: yearsRef.current,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        return next;
+      });
+      setHasUnsavedChanges(false);
+    },
+    [isManagerOrAbove],
+  );
 
   const handleSaveCustomPermission = useCallback(
     (email: string, rec: CustomUserPermission) => {
@@ -365,42 +465,135 @@ export default function App() {
         }
         return next;
       });
-      setHasUnsavedChanges(true);
+      if (auth.currentUser && isSuperAdmin) {
+        const permDocId = toSafeDocId(key, 'perm');
+        void setDoc(doc(db, 'userPermissions', permDocId), {
+          email: key.slice(0, 180),
+          uid: (rec.uid || '').slice(0, 128),
+          displayName: (rec.displayName || '').slice(0, 120),
+          canApproveLogins: Boolean(rec.canApproveLogins),
+          pages: rec.pages || {},
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
     },
-    [],
+    [isSuperAdmin],
   );
 
-  const handleDeleteCustomPermission = useCallback((email: string) => {
-    const key = email.trim().toLowerCase();
-    setCustomPermissions((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      try {
-        localStorage.setItem(CUSTOM_PERMISSIONS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
+  const handleDeleteCustomPermission = useCallback(
+    (email: string) => {
+      const key = email.trim().toLowerCase();
+      setCustomPermissions((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        try {
+          localStorage.setItem(CUSTOM_PERMISSIONS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      if (auth.currentUser && isSuperAdmin) {
+        const permDocId = toSafeDocId(key, 'perm');
+        void deleteDoc(doc(db, 'userPermissions', permDocId)).catch(() => {});
       }
-      return next;
-    });
-    setHasUnsavedChanges(true);
-  }, []);
+    },
+    [isSuperAdmin],
+  );
+
+  const syncCommitteesDiff = useCallback(
+    async (prevList: CommitteeMember[], nextList: CommitteeMember[]) => {
+      if (!auth.currentUser || !isManagerOrAbove) return;
+      hasCloudCommitteesRef.current = true;
+      const prevMap = new Map(prevList.map((m) => [m.id, m]));
+      const nextIds = new Set(nextList.map((m) => m.id));
+      for (const oldItem of prevList) {
+        if (!nextIds.has(oldItem.id)) {
+          const safeId = oldItem.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+          await deleteDoc(doc(db, 'committees', safeId)).catch(() => {});
+        }
+      }
+      for (let i = 0; i < nextList.length; i++) {
+        const item = nextList[i];
+        const prev = prevMap.get(item.id);
+        const prevIdx = prevList.findIndex((p) => p.id === item.id);
+        if (prev && prevIdx === i && JSON.stringify(prev) === JSON.stringify(item)) {
+          continue;
+        }
+        const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        const photoDataUrl = item.photoDataUrl
+          ? await shrinkDataUrlForFirestore(item.photoDataUrl, 320000)
+          : '';
+        await setDoc(doc(db, 'committees', safeId), {
+          group: item.group,
+          roleTitle: (item.roleTitle || 'Üye').trim().slice(0, 120),
+          fullName: (item.fullName || '').trim().slice(0, 140),
+          phone: (item.phone || '').trim().slice(0, 60),
+          email: (item.email || '').trim().slice(0, 160),
+          duties: (item.duties || '').trim().slice(0, 1000),
+          photoDataUrl,
+          sortIndex: i,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    },
+    [isManagerOrAbove],
+  );
 
   const handleRestoreRevision = useCallback(
     (entry: RevisionEntry) => {
       const s = entry.snapshot;
-      if (s.publicConfig) setPublicConfig(s.publicConfig);
-      if (s.privateConfig) setPrivateConfig(s.privateConfig);
+      if (s.publicConfig) {
+        setPublicConfig(s.publicConfig);
+        if (auth.currentUser && isManagerOrAbove) {
+          void setDoc(doc(db, 'publicConfig', 'main'), {
+            clubName: s.publicConfig.clubName.trim().slice(0, 120),
+            legalName: s.publicConfig.legalName.trim().slice(0, 180),
+            street: s.publicConfig.street.trim().slice(0, 160),
+            postalCity: s.publicConfig.postalCity.trim().slice(0, 120),
+            phone: s.publicConfig.phone.trim().slice(0, 60),
+            publicEmail: (s.publicConfig.publicEmail || '').trim().slice(0, 160),
+            openingHours: (s.publicConfig.openingHours || '').trim().slice(0, 240),
+            iban: (s.publicConfig.iban || '').trim().slice(0, 64),
+            bic: (s.publicConfig.bic || '').trim().slice(0, 32),
+            bankName: (s.publicConfig.bankName || '').trim().slice(0, 120),
+            funeralFundNote: (s.publicConfig.funeralFundNote || '').trim().slice(0, 600),
+            prayerCity: (s.publicConfig.prayerCity || '').trim().slice(0, 80),
+            prayerTimes: s.publicConfig.prayerTimes,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
+      if (s.privateConfig) {
+        setPrivateConfig(s.privateConfig);
+        if (auth.currentUser && isTreasurerOrAbove) {
+          void setDoc(doc(db, 'privateConfig', 'tax'), {
+            ...s.privateConfig,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
       if (Array.isArray(s.committees)) {
+        const prev = committeesRef.current;
         setCommittees(s.committees);
         try {
           localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(s.committees));
         } catch {
           // ignore
         }
+        void syncCommitteesDiff(prev, s.committees);
       }
       if (s.themeMap && typeof s.themeMap === 'object') {
-        setThemeMap(s.themeMap as AppThemeMap);
-        saveLocalTheme(s.themeMap as AppThemeMap);
+        const restoredTheme = s.themeMap as AppThemeMap;
+        setThemeMap(restoredTheme);
+        saveLocalTheme(restoredTheme);
+        if (auth.currentUser && isSuperAdmin) {
+          localThemeDirtyUntilRef.current = Date.now() + 2000;
+          void setDoc(doc(db, 'themeConfig', 'main'), {
+            pages: restoredTheme,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       }
       if (Array.isArray(s.tabOrder) && Array.isArray(s.kasseSubOrder) && Array.isArray(s.committeeOrder)) {
         const restoredOrder: LayoutOrderConfig = {
@@ -410,6 +603,15 @@ export default function App() {
         };
         setLayoutOrder(restoredOrder);
         saveLayoutOrder(restoredOrder);
+        if (auth.currentUser && isManagerOrAbove) {
+          void setDoc(doc(db, 'appSettings', 'layout'), {
+            tabOrder: restoredOrder.tabOrder,
+            kasseSubOrder: restoredOrder.kasseSubOrder,
+            committeeOrder: restoredOrder.committeeOrder,
+            years: yearsRef.current,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       }
       if (s.customPermissions && typeof s.customPermissions === 'object') {
         setCustomPermissions(s.customPermissions);
@@ -418,8 +620,19 @@ export default function App() {
         } catch {
           // ignore
         }
+        if (auth.currentUser && isSuperAdmin) {
+          Object.entries(s.customPermissions).forEach(([emailKey, rec]) => {
+            void setDoc(doc(db, 'userPermissions', toSafeDocId(emailKey, 'perm')), {
+              email: emailKey.trim().toLowerCase().slice(0, 180),
+              uid: (rec.uid || '').slice(0, 128),
+              displayName: (rec.displayName || '').slice(0, 120),
+              canApproveLogins: Boolean(rec.canApproveLogins),
+              pages: rec.pages || {},
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          });
+        }
       }
-      setHasUnsavedChanges(true);
       recordRevision(
         lang === 'de' ? 'Revision wiederhergestellt' : lang === 'ar' ? 'تمت الاستعادة' : 'Revizyon Geri Yüklendi',
         `${new Date(entry.timestamp).toLocaleString()} — ${entry.action}`,
@@ -433,16 +646,23 @@ export default function App() {
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lang, recordRevision],
+    [isManagerOrAbove, isSuperAdmin, isTreasurerOrAbove, lang, recordRevision, syncCommitteesDiff],
   );
 
-  const handleDeleteRevision = useCallback((id: string) => {
-    setRevisions((prev) => {
-      const next = prev.filter((r) => r.id !== id);
-      saveRevisions(next);
-      return next;
-    });
-  }, []);
+  const handleDeleteRevision = useCallback(
+    (id: string) => {
+      setRevisions((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        saveRevisions(next);
+        return next;
+      });
+      if (auth.currentUser && isSuperAdmin) {
+        const safeRevId = id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        void deleteDoc(doc(db, 'revisions', safeRevId)).catch(() => {});
+      }
+    },
+    [isSuperAdmin],
+  );
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     const id = Date.now();
@@ -454,59 +674,97 @@ export default function App() {
 
   const handleSaveCommittees = useCallback(
     (next: CommitteeMember[]) => {
+      const prev = committeesRef.current;
       setCommittees(next);
       try {
         localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // ignore storage quota errors
       }
-      setHasUnsavedChanges(true);
+      void syncCommitteesDiff(prev, next);
       showToast(t.savedToast);
     },
-    [showToast, t.savedToast],
+    [showToast, syncCommitteesDiff, t.savedToast],
   );
 
   const handleChangeHeroMedia = useCallback(
     (next: HomeHeroMedia | null) => {
+      localHeroDirtyUntilRef.current = Date.now() + 2500;
+      setHeroMedia(next);
       try {
         if (next) localStorage.setItem('ditib_home_hero_media_v1', JSON.stringify(next));
         else localStorage.removeItem('ditib_home_hero_media_v1');
-        setHeroMedia(next);
       } catch {
-        showToast(
-          lang === 'de'
-            ? 'Bild konnte lokal nicht gespeichert werden (Speicher voll).'
-            : lang === 'ar'
-            ? 'تعذر حفظ الصورة محلياً.'
-            : 'Resim boyutu çok büyük olduğu için kaydedilemedi.',
-          'error',
-        );
-        return;
+        // ignore local quota errors if cloud save succeeds
+      }
+      if (heroSaveTimerRef.current) {
+        window.clearTimeout(heroSaveTimerRef.current);
+        heroSaveTimerRef.current = null;
+      }
+      if (auth.currentUser && isManagerOrAbove) {
+        if (!next) {
+          void deleteDoc(doc(db, 'appSettings', 'heroMedia')).catch(() => {});
+        } else {
+          heroSaveTimerRef.current = window.setTimeout(async () => {
+            try {
+              const safeUrl = await shrinkDataUrlForFirestore(next.dataUrl, 620000);
+              await setDoc(doc(db, 'appSettings', 'heroMedia'), {
+                dataUrl: safeUrl,
+                height: Math.max(120, Math.min(800, Math.round(next.height))),
+                scale: Math.max(30, Math.min(300, Math.round(next.scale))),
+                fit: next.fit === 'contain' ? 'contain' : 'cover',
+                posY: Math.max(0, Math.min(100, Math.round(next.posY))),
+                updatedAt: serverTimestamp(),
+              });
+            } catch {
+              // ignore transient error
+            }
+          }, 900);
+        }
       }
       if (!next) showToast(t.deletedToast, 'info');
     },
-    [lang, showToast, t.deletedToast],
+    [isManagerOrAbove, showToast, t.deletedToast],
   );
 
   const handleSaveGalleryPhotos = useCallback(
     (next: GalleryPhoto[]) => {
+      const prev = galleryPhotosRef.current;
+      setGalleryPhotos(next);
       try {
         localStorage.setItem(GALLERY_STORAGE_KEY, JSON.stringify(next));
-        setGalleryPhotos(next);
-        setHasUnsavedChanges(true);
-        showToast(t.savedToast);
       } catch {
-        showToast(
-          lang === 'de'
-            ? 'Speicher voll: Bitte weniger oder kleinere Bilder wählen.'
-            : lang === 'ar'
-            ? 'المساحة ممتلئة: يرجى اختيار صور أصغر.'
-            : 'Tarayıcı depolama alanı doldu: lütfen daha az veya daha küçük resim yükleyin.',
-          'error',
-        );
+        // ignore local storage quota if cloud sync handles it
       }
+      if (auth.currentUser && isManagerOrAbove) {
+        hasCloudGalleryRef.current = true;
+        void (async () => {
+          const prevIds = new Set(prev.map((p) => p.id));
+          const nextIds = new Set(next.map((p) => p.id));
+          for (const oldItem of prev) {
+            if (!nextIds.has(oldItem.id)) {
+              const safeId = oldItem.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+              await deleteDoc(doc(db, 'galleryPhotos', safeId)).catch(() => {});
+            }
+          }
+          for (const item of next) {
+            if (prevIds.has(item.id)) continue;
+            const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+            const safeUrl = await shrinkDataUrlForFirestore(item.dataUrl, 620000);
+            await setDoc(doc(db, 'galleryPhotos', safeId), {
+              title: (item.title || 'Foto').trim().slice(0, 180),
+              category: item.category,
+              date: item.date || new Date().toISOString().slice(0, 10),
+              caption: (item.caption || '').trim().slice(0, 400),
+              dataUrl: safeUrl,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        })();
+      }
+      showToast(t.savedToast);
     },
-    [lang, showToast, t.savedToast],
+    [isManagerOrAbove, showToast, t.savedToast],
   );
 
   // Language + RTL wiring
@@ -789,14 +1047,335 @@ export default function App() {
     [currentRole, isStaff, isSuperAdmin, isTreasurerOrAbove, myAccessRequest],
   );
 
+  // Live real-time listeners for ALL public data (changes push instantly to every phone!)
   useEffect(() => {
-    loadPublicData();
-  }, [loadPublicData]);
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'publicConfig', 'main'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const d = snap.data() as PublicConfig;
+          const normalizedLegalName =
+            d.legalName && /DITIB\s*[–—-]\s*Türkisch/i.test(d.legalName)
+              ? 'DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V.'
+              : d.legalName || DEFAULT_PUBLIC_CONFIG.legalName;
+          setPublicConfig({
+            ...DEFAULT_PUBLIC_CONFIG,
+            ...d,
+            legalName: normalizedLegalName,
+            prayerTimes: { ...DEFAULT_PUBLIC_CONFIG.prayerTimes, ...(d.prayerTimes || {}) },
+          });
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'themeConfig', 'main'),
+        (snap) => {
+          if (!snap.exists()) return;
+          if (Date.now() < localThemeDirtyUntilRef.current || snap.metadata.hasPendingWrites) return;
+          const pages = (snap.data() as { pages?: AppThemeMap }).pages;
+          if (pages && typeof pages === 'object') {
+            setThemeMap(pages);
+            saveLocalTheme(pages);
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'appSettings', 'layout'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const d = snap.data() as Partial<LayoutOrderConfig> & { years?: number[] };
+          if (Array.isArray(d.tabOrder) && Array.isArray(d.kasseSubOrder) && Array.isArray(d.committeeOrder)) {
+            const nextOrder: LayoutOrderConfig = {
+              tabOrder: d.tabOrder,
+              kasseSubOrder: d.kasseSubOrder,
+              committeeOrder: d.committeeOrder,
+            };
+            setLayoutOrder(nextOrder);
+            saveLayoutOrder(nextOrder);
+          }
+          if (Array.isArray(d.years) && d.years.length > 0) {
+            const validYears = Array.from(
+              new Set(d.years.filter((n) => typeof n === 'number' && n >= 2000 && n <= 2100)),
+            ).sort((a, b) => a - b);
+            if (validYears.length > 0) {
+              setYears(validYears);
+              try {
+                localStorage.setItem('ditib_years_v1', JSON.stringify(validYears));
+              } catch {
+                // ignore
+              }
+            }
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'appSettings', 'heroMedia'),
+        (snap) => {
+          if (Date.now() < localHeroDirtyUntilRef.current || snap.metadata.hasPendingWrites) return;
+          if (!snap.exists()) {
+            setHeroMedia(null);
+            try {
+              localStorage.removeItem('ditib_home_hero_media_v1');
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          const d = snap.data() as HomeHeroMedia;
+          if (d && typeof d.dataUrl === 'string' && d.dataUrl) {
+            setHeroMedia(d);
+            try {
+              localStorage.setItem('ditib_home_hero_media_v1', JSON.stringify(d));
+            } catch {
+              // ignore
+            }
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'announcements'),
+          where('category', 'in', ['news', 'event', 'prayer', 'kermes', 'youth', 'urgent']),
+          limit(100),
+        ),
+        (snap) => {
+          if (!snap.empty) {
+            hasCloudAnnouncementsRef.current = true;
+            setAnnouncements(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) })),
+            );
+          } else if (hasCloudAnnouncementsRef.current) {
+            setAnnouncements([]);
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'events'),
+          where('category', 'in', ['religious', 'kermes', 'youth', 'women', 'meeting', 'education']),
+          limit(100),
+        ),
+        (snap) => {
+          if (!snap.empty) {
+            hasCloudEventsRef.current = true;
+            setEvents(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityEvent, 'id'>) })),
+            );
+          } else if (hasCloudEventsRef.current) {
+            setEvents([]);
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'committees'),
+          where('group', 'in', ['board', 'audit', 'advisory']),
+          limit(100),
+        ),
+        (snap) => {
+          if (!snap.empty) {
+            hasCloudCommitteesRef.current = true;
+            const list = snap.docs
+              .map((d) => {
+                const raw = d.data() as CommitteeMember & { sortIndex?: number };
+                return {
+                  item: {
+                    id: d.id,
+                    group: raw.group,
+                    roleTitle: raw.roleTitle,
+                    fullName: raw.fullName,
+                    phone: raw.phone || undefined,
+                    email: raw.email || undefined,
+                    duties: raw.duties || undefined,
+                    photoDataUrl: raw.photoDataUrl || undefined,
+                  } as CommitteeMember,
+                  sortIndex: typeof raw.sortIndex === 'number' ? raw.sortIndex : 0,
+                };
+              })
+              .sort((a, b) => a.sortIndex - b.sortIndex)
+              .map((x) => x.item);
+            setCommittees(list);
+            try {
+              localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(list));
+            } catch {
+              // ignore
+            }
+          } else if (hasCloudCommitteesRef.current) {
+            setCommittees([]);
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'galleryPhotos'),
+          where('category', 'in', ['mosque', 'event', 'kermes', 'youth', 'community']),
+          limit(200),
+        ),
+        (snap) => {
+          if (!snap.empty) {
+            hasCloudGalleryRef.current = true;
+            const list = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<GalleryPhoto, 'id'>),
+            }));
+            setGalleryPhotos(list);
+            try {
+              localStorage.setItem(GALLERY_STORAGE_KEY, JSON.stringify(list));
+            } catch {
+              // ignore
+            }
+          } else if (hasCloudGalleryRef.current) {
+            setGalleryPhotos([]);
+          }
+        },
+        () => {},
+      ),
+    );
+
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+    };
+  }, []);
+
+  // Live listener for own admin role, access request approval, and granular permissions
+  const currentUid = user?.uid || '';
+  const currentVerified = Boolean(user?.emailVerified);
+  const currentEmailLower = (user?.email || '').trim().toLowerCase();
 
   useEffect(() => {
-    if (authReady && (isStaff || currentRole === 'member')) {
-      loadPrivateData(year);
-    } else if (authReady && currentRole === 'guest') {
+    if (!authReady || !currentUid || !currentVerified) return;
+    if (isOwnerAdminEmail(currentEmailLower)) return;
+
+    const unsubs: Array<() => void> = [];
+    let isStaffDocPresent = false;
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'admins', currentUid),
+        (admSnap) => {
+          if (admSnap.exists()) {
+            isStaffDocPresent = true;
+            const role = (admSnap.data() as AdminUserRecord).role;
+            if (role === 'developer') setCurrentRole('developer');
+            else if (role === 'admin') setCurrentRole('admin');
+            else if (role === 'treasurer' || role === 'kassa') setCurrentRole('treasurer');
+            else setCurrentRole('manager');
+            setMyAccessRequest(null);
+          } else if (isStaffDocPresent) {
+            isStaffDocPresent = false;
+            setCurrentRole('guest');
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'accessRequests', currentUid),
+        (reqSnap) => {
+          if (isStaffDocPresent) return;
+          if (reqSnap.exists()) {
+            const req = { id: reqSnap.id, ...(reqSnap.data() as Omit<AccessRequest, 'id'>) };
+            setMyAccessRequest(req);
+            if (req.status === 'approved') {
+              setCurrentRole('member');
+            } else {
+              setCurrentRole('guest');
+            }
+          } else {
+            setMyAccessRequest(null);
+            setCurrentRole('guest');
+          }
+        },
+        () => {},
+      ),
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, currentEmailLower, currentUid, currentVerified]);
+
+  // Live listener for custom per-user View/Edit permissions (own doc for members, all docs for super admins)
+  useEffect(() => {
+    if (!authReady || !currentUid || !currentVerified) return;
+    const permQuery = isSuperAdmin
+      ? query(collection(db, 'userPermissions'), limit(200))
+      : query(
+          collection(db, 'userPermissions'),
+          where('email', '==', currentEmailLower),
+          limit(5),
+        );
+    return onSnapshot(
+      permQuery,
+      (snap) => {
+        const next: Record<string, CustomUserPermission> = {};
+        snap.docs.forEach((d) => {
+          const data = d.data() as {
+            email?: string;
+            uid?: string;
+            displayName?: string;
+            canApproveLogins?: boolean;
+            pages?: PagePermissionMap;
+          };
+          const emailKey = (data.email || '').trim().toLowerCase();
+          if (!emailKey) return;
+          next[emailKey] = {
+            email: emailKey,
+            uid: data.uid || undefined,
+            displayName: data.displayName || undefined,
+            canApproveLogins: Boolean(data.canApproveLogins),
+            pages: data.pages || {},
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        setCustomPermissions(next);
+        try {
+          localStorage.setItem(CUSTOM_PERMISSIONS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      },
+      () => {},
+    );
+  }, [authReady, currentEmailLower, currentUid, currentVerified, isSuperAdmin]);
+
+  // Live real-time listeners for private data gated by exact role / approved pages
+  const allowedPagesKey = (myAccessRequest?.allowedPages || []).slice().sort().join(',');
+  useEffect(() => {
+    if (!authReady || !currentUid) return;
+    if (!isStaff && currentRole !== 'member') {
       setMembers([]);
       setMemberPhotos({});
       setYearPayments({});
@@ -805,10 +1384,201 @@ export default function App() {
       setSyncLogs([]);
       setAccessRequests([]);
       setStaffAdmins([]);
+      return;
     }
-  }, [authReady, currentRole, isStaff, year, loadPrivateData]);
 
-  // Theme editing handlers
+    const allowedList = allowedPagesKey ? allowedPagesKey.split(',') : [];
+    const allowMembers = isStaff || (currentRole === 'member' && allowedList.includes('members'));
+    const allowKasse = isTreasurerOrAbove || (currentRole === 'member' && allowedList.includes('kasse'));
+    const allowReports = isTreasurerOrAbove || (currentRole === 'member' && allowedList.includes('reports'));
+
+    const unsubs: Array<() => void> = [];
+
+    if (isStaff || allowReports) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'privateConfig', 'tax'),
+          (snap) => {
+            if (snap.exists()) {
+              setPrivateConfig({ ...DEFAULT_PRIVATE_CONFIG, ...(snap.data() as PrivateConfig) });
+            }
+          },
+          () => {},
+        ),
+      );
+    }
+
+    if (allowMembers || allowReports) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'members'), limit(1500)),
+          (snap) => {
+            setMembers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Member, 'id'>) })));
+          },
+          () => {},
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'memberPayments'), where('year', '==', year), limit(500)),
+          (snap) => {
+            const payMap: Record<string, MemberYearPayment> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data() as Omit<MemberYearPayment, 'id'>;
+              payMap[data.memberId] = { id: d.id, ...data };
+            });
+            setYearPayments(payMap);
+          },
+          () => {},
+        ),
+      );
+    }
+
+    if (allowMembers) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'memberPhotos'), limit(500)),
+          (snap) => {
+            const photos: Record<string, string> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data() as { memberId?: string; dataUrl?: string };
+              if (data.dataUrl) photos[data.memberId || d.id] = data.dataUrl;
+            });
+            setMemberPhotos(photos);
+          },
+          () => {},
+        ),
+      );
+    }
+
+    if (allowKasse || allowReports) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'transactions'), limit(1000)),
+          (snap) => {
+            setTransactions(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CashTransaction, 'id'>) })),
+            );
+          },
+          () => {},
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'receipts'), limit(300)),
+          (snap) => {
+            setReceipts(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReceiptRecord, 'id'>) })),
+            );
+          },
+          () => {},
+        ),
+      );
+    }
+
+    if (isSuperAdmin) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'accessRequests'), limit(200)),
+          (snap) => {
+            setAccessRequests(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AccessRequest, 'id'>) })),
+            );
+          },
+          () => {},
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'admins'), limit(100)),
+          (snap) => {
+            setStaffAdmins(snap.docs.map((d) => d.data() as AdminUserRecord));
+          },
+          () => {},
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'syncLogs'), limit(30)),
+          (snap) => {
+            setSyncLogs(
+              snap.docs
+                .map((d) => ({ id: d.id, ...(d.data() as Omit<SyncLog, 'id'>) }))
+                .reverse(),
+            );
+          },
+          () => {},
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'revisions'), limit(25)),
+          (snap) => {
+            if (snap.empty) return;
+            const list: RevisionEntry[] = [];
+            snap.docs.forEach((d) => {
+              const raw = d.data() as {
+                timestamp: string;
+                userEmail: string;
+                userName: string;
+                userRole: string;
+                action: string;
+                summary: string;
+                snapshotJson: string;
+              };
+              try {
+                const snapshot = JSON.parse(raw.snapshotJson) as RevisionEntry['snapshot'];
+                list.push({
+                  id: d.id,
+                  timestamp: raw.timestamp,
+                  userEmail: raw.userEmail,
+                  userName: raw.userName,
+                  userRole: raw.userRole,
+                  action: raw.action,
+                  summary: raw.summary,
+                  snapshot,
+                });
+              } catch {
+                // ignore invalid snapshot json
+              }
+            });
+            list.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+            setRevisions(list);
+            saveRevisions(list);
+          },
+          () => {},
+        ),
+      );
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [allowedPagesKey, authReady, currentRole, currentUid, isStaff, isSuperAdmin, isTreasurerOrAbove, year]);
+
+  // Theme editing handlers (with automatic debounced live sync to Firestore for all phones)
+  const scheduleThemeCloudSync = useCallback(
+    (nextTheme: AppThemeMap) => {
+      localThemeDirtyUntilRef.current = Date.now() + 2500;
+      if (!auth.currentUser || !isSuperAdmin) return;
+      if (themeSaveTimerRef.current) {
+        window.clearTimeout(themeSaveTimerRef.current);
+      }
+      themeSaveTimerRef.current = window.setTimeout(() => {
+        void setDoc(doc(db, 'themeConfig', 'main'), {
+          pages: nextTheme,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }, 900);
+    },
+    [isSuperAdmin],
+  );
+
   const handleChangeThemeArea = (
     page: NavTab,
     area: ThemeAreaKey,
@@ -826,6 +1596,7 @@ export default function App() {
         },
       };
       saveLocalTheme(next);
+      scheduleThemeCloudSync(next);
       return next;
     });
   };
@@ -835,6 +1606,7 @@ export default function App() {
       const next = { ...prev };
       delete next[page];
       saveLocalTheme(next);
+      scheduleThemeCloudSync(next);
       return next;
     });
   };
@@ -850,6 +1622,11 @@ export default function App() {
       );
       return;
     }
+    if (themeSaveTimerRef.current) {
+      window.clearTimeout(themeSaveTimerRef.current);
+      themeSaveTimerRef.current = null;
+    }
+    localThemeDirtyUntilRef.current = Date.now() + 2000;
     try {
       await setDoc(doc(db, 'themeConfig', 'main'), {
         pages: themeMap,
@@ -948,12 +1725,71 @@ export default function App() {
             prayerTimes: publicConfig.prayerTimes,
             updatedAt: serverTimestamp(),
           });
+          await setDoc(doc(db, 'appSettings', 'layout'), {
+            tabOrder: layoutOrder.tabOrder,
+            kasseSubOrder: layoutOrder.kasseSubOrder,
+            committeeOrder: layoutOrder.committeeOrder,
+            years,
+            updatedAt: serverTimestamp(),
+          });
+          if (heroMedia) {
+            const safeHeroUrl = await shrinkDataUrlForFirestore(heroMedia.dataUrl, 620000);
+            await setDoc(doc(db, 'appSettings', 'heroMedia'), {
+              dataUrl: safeHeroUrl,
+              height: Math.max(120, Math.min(800, Math.round(heroMedia.height))),
+              scale: Math.max(30, Math.min(300, Math.round(heroMedia.scale))),
+              fit: heroMedia.fit === 'contain' ? 'contain' : 'cover',
+              posY: Math.max(0, Math.min(100, Math.round(heroMedia.posY))),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          for (let i = 0; i < committees.length; i++) {
+            const item = committees[i];
+            const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+            const photoDataUrl = item.photoDataUrl
+              ? await shrinkDataUrlForFirestore(item.photoDataUrl, 320000)
+              : '';
+            await setDoc(doc(db, 'committees', safeId), {
+              group: item.group,
+              roleTitle: (item.roleTitle || 'Üye').trim().slice(0, 120),
+              fullName: (item.fullName || '').trim().slice(0, 140),
+              phone: (item.phone || '').trim().slice(0, 60),
+              email: (item.email || '').trim().slice(0, 160),
+              duties: (item.duties || '').trim().slice(0, 1000),
+              photoDataUrl,
+              sortIndex: i,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          for (const photo of galleryPhotos) {
+            const safeId = photo.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+            const safeUrl = await shrinkDataUrlForFirestore(photo.dataUrl, 620000);
+            await setDoc(doc(db, 'galleryPhotos', safeId), {
+              title: (photo.title || 'Foto').trim().slice(0, 180),
+              category: photo.category,
+              date: photo.date || new Date().toISOString().slice(0, 10),
+              caption: (photo.caption || '').trim().slice(0, 400),
+              dataUrl: safeUrl,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
         if (isSuperAdmin) {
+          localThemeDirtyUntilRef.current = Date.now() + 2000;
           await setDoc(doc(db, 'themeConfig', 'main'), {
             pages: themeMap,
             updatedAt: serverTimestamp(),
           });
+          for (const [emailKey, rec] of Object.entries(customPermissions)) {
+            await setDoc(doc(db, 'userPermissions', toSafeDocId(emailKey, 'perm')), {
+              email: emailKey.trim().toLowerCase().slice(0, 180),
+              uid: (rec.uid || '').slice(0, 128),
+              displayName: (rec.displayName || '').slice(0, 120),
+              canApproveLogins: Boolean(rec.canApproveLogins),
+              pages: rec.pages || {},
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
         if (isTreasurerOrAbove) {
           await setDoc(doc(db, 'privateConfig', 'tax'), {
@@ -1239,7 +2075,7 @@ export default function App() {
     if (!isSuperAdmin && !isDesignatedApprover) return;
     // Keep Firestore allowedPages strictly within deployed rule whitelist
     const ruleSafePages = allowedPages.filter((p) =>
-      ['home', 'board', 'qibla', 'members', 'kasse', 'reports', 'association'].includes(p),
+      ['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'].includes(p),
     );
     try {
       if (isSuperAdmin) {
@@ -1482,6 +2318,7 @@ export default function App() {
     if (!user || !isManagerOrAbove) return;
     try {
       if (!id.startsWith('sample_')) {
+        hasCloudAnnouncementsRef.current = true;
         await deleteDoc(doc(db, 'announcements', id));
       }
       setAnnouncements((prev) => prev.filter((a) => a.id !== id));
@@ -1536,6 +2373,7 @@ export default function App() {
     if (!user || !isManagerOrAbove) return;
     try {
       if (!id.startsWith('sample_')) {
+        hasCloudEventsRef.current = true;
         await deleteDoc(doc(db, 'events', id));
       }
       setEvents((prev) => prev.filter((e) => e.id !== id));

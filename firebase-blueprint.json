@@ -240,6 +240,95 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["status", "memberCount", "txCount", "createdBy", "createdAt"]
+    },
+    "AppLayoutSettings": {
+      "title": "AppLayoutSettings",
+      "description": "Public tab ordering, kasse sub-tab ordering, committee ordering, and active years list.",
+      "type": "object",
+      "properties": {
+        "tabOrder": { "type": "array" },
+        "kasseSubOrder": { "type": "array" },
+        "committeeOrder": { "type": "array" },
+        "years": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tabOrder", "kasseSubOrder", "committeeOrder", "years", "updatedAt"]
+    },
+    "HomeHeroMedia": {
+      "title": "HomeHeroMedia",
+      "description": "Editable home hero photo with height, zoom scale, fit mode, and vertical position.",
+      "type": "object",
+      "properties": {
+        "dataUrl": { "type": "string", "maxLength": 700000 },
+        "height": { "type": "number" },
+        "scale": { "type": "number" },
+        "fit": { "type": "string", "enum": ["cover", "contain"] },
+        "posY": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dataUrl", "height", "scale", "fit", "posY", "updatedAt"]
+    },
+    "CommitteeMember": {
+      "title": "CommitteeMember",
+      "description": "Committee member entry for Vorstand, Audit, or Advisory groups.",
+      "type": "object",
+      "properties": {
+        "group": { "type": "string", "enum": ["board", "audit", "advisory"] },
+        "roleTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 160 },
+        "duties": { "type": "string", "maxLength": 1000 },
+        "photoDataUrl": { "type": "string", "maxLength": 350000 },
+        "sortIndex": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["group", "roleTitle", "fullName", "sortIndex", "updatedAt"]
+    },
+    "GalleryPhoto": {
+      "title": "GalleryPhoto",
+      "description": "Single photo gallery document synced live to all devices.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "enum": ["mosque", "event", "kermes", "youth", "community"] },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "caption": { "type": "string", "maxLength": 400 },
+        "dataUrl": { "type": "string", "maxLength": 700000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "date", "dataUrl", "updatedAt"]
+    },
+    "UserPermission": {
+      "title": "UserPermission",
+      "description": "Granular per-user view/edit page permissions and login approver flag.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "canApproveLogins": { "type": "boolean" },
+        "pages": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "canApproveLogins", "pages", "updatedAt"]
+    },
+    "RevisionEntry": {
+      "title": "RevisionEntry",
+      "description": "Compact restorable configuration revision snapshot.",
+      "type": "object",
+      "properties": {
+        "timestamp": { "type": "string", "maxLength": 60 },
+        "userEmail": { "type": "string", "maxLength": 180 },
+        "userName": { "type": "string", "maxLength": 140 },
+        "userRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "snapshotJson": { "type": "string", "maxLength": 400000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["timestamp", "userEmail", "userName", "userRole", "action", "summary", "snapshotJson", "createdBy", "createdAt"]
     }
   },
   "firestore": {
@@ -294,6 +383,26 @@
     "/syncLogs/{syncId}": {
       "schema": { "$ref": "#/entities/SyncLog" },
       "description": "Audit log of save and GitHub backup synchronization actions."
+    },
+    "/appSettings/{docId}": {
+      "schema": { "$ref": "#/entities/AppLayoutSettings" },
+      "description": "Public live app settings (layout ordering, active years, and home hero image)."
+    },
+    "/committees/{memberId}": {
+      "schema": { "$ref": "#/entities/CommitteeMember" },
+      "description": "Public board, audit, and advisory committee members."
+    },
+    "/galleryPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/GalleryPhoto" },
+      "description": "Public photo gallery entries (one document per image)."
+    },
+    "/userPermissions/{permId}": {
+      "schema": { "$ref": "#/entities/UserPermission" },
+      "description": "Per-user granular view/edit permissions and designated approver flags."
+    },
+    "/revisions/{revId}": {
+      "schema": { "$ref": "#/entities/RevisionEntry" },
+      "description": "Restorable configuration revision history snapshots."
     }
   }
 }
