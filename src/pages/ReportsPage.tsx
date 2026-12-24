@@ -539,7 +539,7 @@ export function ReportsPage({
           {/* Live WYSIWYG Preview formatted in DIN A4 Hochformat (210 x 297 mm) */}
           <article
             dir="ltr"
-            className="bg-white border border-[#CFD5DE] shadow-sm rounded-md p-8 sm:p-12 md:p-14 max-w-[740px] min-h-[960px] flex flex-col justify-between mx-auto text-[#14181F] print:border-0 print:shadow-none print:p-6 print:min-h-0"
+            className="w-full min-w-0 bg-white border border-[#CFD5DE] shadow-sm rounded-md p-4 sm:p-10 md:p-14 max-w-[740px] min-h-0 sm:min-h-[960px] flex flex-col justify-between mx-auto text-[#14181F] print:border-0 print:shadow-none print:p-6 print:min-h-0"
             style={{ fontFamily: 'Georgia, "Times New Roman", Times, serif' }}
           >
             <div>
@@ -577,7 +577,7 @@ export function ReportsPage({
 
                 <div className="flex flex-wrap items-baseline gap-2.5">
                   <strong className="font-bold whitespace-nowrap">{salutation}</strong>
-                  <div className="flex-1 min-w-[200px] border-b-[1.5px] border-[#14181F] px-3 pb-0.5 font-bold text-lg sm:text-xl">
+                  <div className="flex-1 min-w-[140px] sm:min-w-[200px] border-b-[1.5px] border-[#14181F] px-2 sm:px-3 pb-0.5 font-bold text-base sm:text-xl break-words">
                     {selectedMember ? selectedMember.fullName : '\u00A0'}
                   </div>
                 </div>

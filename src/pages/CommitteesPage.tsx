@@ -11,8 +11,13 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { compressImageFileToDataUrl, getInitials } from '../lib/format';
-import type { CommitteeGroup, CommitteeMember, Language } from '../types';
+import {
+  compressImageFileToDataUrl,
+  getInitials,
+  joinFullName,
+  splitFullName,
+} from '../lib/format';
+import type { CommitteeGroup, CommitteeMember, Language, Member } from '../types';
 
 export const COMMITTEES_STORAGE_KEY = 'ditib_committees_v1';
 
@@ -218,6 +223,8 @@ export function loadCommittees(lang: Language, chairmanName = ''): CommitteeMemb
 interface CommitteesPageProps {
   lang: Language;
   members: CommitteeMember[];
+  allMembers?: Member[];
+  memberPhotos?: Record<string, string>;
   canEdit: boolean;
   groupOrder?: CommitteeGroup[];
   onChange: (next: CommitteeMember[]) => void;
@@ -304,13 +311,31 @@ const SECTION_META: Record<
   },
 };
 
-export function CommitteesPage({ lang, members, canEdit, groupOrder, onChange }: CommitteesPageProps) {
+export function CommitteesPage({
+  lang,
+  members,
+  allMembers = [],
+  memberPhotos = {},
+  canEdit,
+  groupOrder,
+  onChange,
+}: CommitteesPageProps) {
   const [editing, setEditing] = useState<CommitteeMember | null>(null);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState('');
   const [isNew, setIsNew] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const sortedDirectory = [...allMembers].sort((a, b) =>
+    a.fullName.localeCompare(b.fullName, 'tr', { sensitivity: 'base' }),
+  );
+
   const openAdd = (group: CommitteeGroup) => {
     setIsNew(true);
+    setFirstName('');
+    setLastName('');
+    setSelectedMemberId('');
     setEditing({
       id: `cm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       group,
@@ -325,7 +350,28 @@ export function CommitteesPage({ lang, members, canEdit, groupOrder, onChange }:
 
   const openEdit = (item: CommitteeMember) => {
     setIsNew(false);
+    const parts = splitFullName(item.fullName || '');
+    setFirstName(parts.firstName);
+    setLastName(parts.lastName);
+    setSelectedMemberId('');
     setEditing({ ...item });
+  };
+
+  const handlePickExistingMember = (memberId: string) => {
+    setSelectedMemberId(memberId);
+    if (!editing || !memberId) return;
+    const found = allMembers.find((m) => m.id === memberId);
+    if (!found) return;
+    const parts = splitFullName(found.fullName);
+    setFirstName(parts.firstName);
+    setLastName(parts.lastName);
+    setEditing({
+      ...editing,
+      fullName: found.fullName,
+      phone: found.phone || editing.phone || '',
+      email: found.email || editing.email || '',
+      photoDataUrl: memberPhotos[found.id] || editing.photoDataUrl || '',
+    });
   };
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -343,10 +389,11 @@ export function CommitteesPage({ lang, members, canEdit, groupOrder, onChange }:
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !editing.roleTitle.trim()) return;
+    const combinedName = joinFullName(firstName, lastName);
     const cleaned: CommitteeMember = {
       ...editing,
       roleTitle: editing.roleTitle.trim(),
-      fullName: editing.fullName.trim(),
+      fullName: combinedName,
       phone: (editing.phone || '').trim(),
       email: (editing.email || '').trim(),
       duties: (editing.duties || '').trim(),
@@ -596,16 +643,61 @@ export function CommitteesPage({ lang, members, canEdit, groupOrder, onChange }:
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#525B68] mb-1">
-                  {lang === 'de' ? 'Vor- und Nachname' : lang === 'ar' ? 'الاسم الكامل' : 'Adı Soyadı'}
-                </label>
-                <input
-                  type="text"
-                  value={editing.fullName}
-                  onChange={(e) => setEditing({ ...editing, fullName: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
-                />
+              {sortedDirectory.length > 0 && (
+                <div className="p-3 rounded-xl bg-[#F8F9FA] border border-[#E2E5E9]">
+                  <label className="block text-xs font-semibold text-[#14181F] mb-1">
+                    {lang === 'de'
+                      ? 'Aus Mitgliederliste wählen (auto-ausfüllen)'
+                      : lang === 'ar'
+                      ? 'اختر من قائمة الأعضاء'
+                      : 'Üye Listesinden Seç (Bilgileri otomatik doldur)'}
+                  </label>
+                  <select
+                    value={selectedMemberId}
+                    onChange={(e) => handlePickExistingMember(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                  >
+                    <option value="">
+                      {lang === 'de'
+                        ? '— Mitglied auswählen (optional) —'
+                        : lang === 'ar'
+                        ? '— اختر عضواً —'
+                        : '— Üye seçin (isteğe bağlı) —'}
+                    </option>
+                    {sortedDirectory.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.memberNo ? `[${m.memberNo}] ` : ''}
+                        {m.fullName}
+                        {m.monthlyFee ? ` (${m.monthlyFee}€)` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525B68] mb-1">
+                    {lang === 'de' ? 'Vorname' : lang === 'ar' ? 'الاسم الأول' : 'Adı'}
+                  </label>
+                  <input
+                    type="text"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525B68] mb-1">
+                    {lang === 'de' ? 'Nachname' : lang === 'ar' ? 'اسم العائلة' : 'Soyadı'}
+                  </label>
+                  <input
+                    type="text"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

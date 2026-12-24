@@ -1,21 +1,25 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Building2,
   Calendar,
   Check,
   Clock,
   Compass,
   Copy,
   ImagePlus,
+  Images,
   Mail,
   MapPin,
+  Megaphone,
   Moon,
   Phone,
-  Pin,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import { CommunityCalendar } from '../components/CommunityCalendar';
 import { QiblaCompass } from '../components/QiblaCompass';
+import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import type { Translations } from '../i18n';
 import { compressImageFileToDataUrl, formatDateDisplay } from '../lib/format';
 import { getDaysRemaining, type ReligiousDayItem } from '../lib/islamic';
@@ -24,11 +28,20 @@ import { getAreaInlineStyle } from '../lib/theme';
 import type {
   Announcement,
   CommunityEvent,
+  GalleryPhoto,
+  GitHubSyncStatus,
   Language,
   NavTab,
   PrayerTimes,
+  PrivateConfig,
   PublicConfig,
+  SyncLog,
 } from '../types';
+import { AssociationPage } from './AssociationPage';
+import { BoardPage } from './BoardPage';
+import { GalleryPage } from './GalleryPage';
+
+export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'gallery';
 
 export interface HomeHeroMedia {
   dataUrl: string;
@@ -42,17 +55,48 @@ interface HomePageProps {
   t: Translations;
   lang: Language;
   config: PublicConfig;
+  privateConfig: PrivateConfig;
   livePrayerTimes: PrayerTimes;
   prayerSource: 'diyanet' | 'manual';
   hijriDate?: string;
   religiousDays: ReligiousDayItem[];
   announcements: Announcement[];
   events: CommunityEvent[];
+  galleryPhotos: GalleryPhoto[];
+  syncLogs: SyncLog[];
+  githubStatus: GitHubSyncStatus;
   themeMap: AppThemeMap;
   canEdit?: boolean;
+  canEditBoard?: boolean;
+  canEditAssociation?: boolean;
+  canEditGallery?: boolean;
   heroMedia?: HomeHeroMedia | null;
   onChangeHeroMedia?: (next: HomeHeroMedia | null) => void;
   onNavigate: (tab: NavTab) => void;
+  // Handlers for integrated sub-pages
+  onSaveAnnouncement: (
+    data: Omit<Announcement, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+    editId?: string,
+    notifyMembers?: boolean,
+  ) => Promise<void>;
+  onDeleteAnnouncement: (id: string) => Promise<void>;
+  onTogglePin: (item: Announcement) => Promise<void>;
+  onSavePublicConfig: (cfg: PublicConfig) => Promise<void>;
+  onSavePrivateConfig: (cfg: PrivateConfig) => Promise<void>;
+  onSaveEvent: (
+    data: Omit<CommunityEvent, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+    editId?: string,
+  ) => Promise<void>;
+  onDeleteEvent: (id: string) => Promise<void>;
+  onDownloadJsonBackup: () => void;
+  onSeedPublicSamples: () => Promise<void>;
+  onSaveGalleryPhotos: (next: GalleryPhoto[]) => void;
+  // External sub-tab routing & coloring
+  initialSubTab?: HomeSubTab;
+  subTabTrigger?: number;
+  subTabColors?: Record<string, string>;
+  onChangeSubTabColor?: (key: string, color: string | null) => void;
+  canEditColors?: boolean;
 }
 
 const PRAYER_ORDER = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'] as const;
@@ -63,32 +107,98 @@ function parseMinutes(hhmm: string): number {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
+const SUB_TAB_ORDER: HomeSubTab[] = ['board', 'prayers', 'religious', 'association', 'gallery'];
+
+const SUB_TAB_META: Record<
+  HomeSubTab,
+  { icon: typeof Megaphone; label: Record<Language, string> }
+> = {
+  board: {
+    icon: Megaphone,
+    label: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'لوحة الإعلانات' },
+  },
+  prayers: {
+    icon: Clock,
+    label: { tr: 'Namaz Vakitleri', de: 'Gebetszeiten', ar: 'أوقات الصلاة' },
+  },
+  religious: {
+    icon: Moon,
+    label: { tr: 'Dini Ay ve Günler', de: 'Religiöse Tage', ar: 'الأيام الدينية' },
+  },
+  association: {
+    icon: Building2,
+    label: { tr: 'Dernek Faaliyetleri', de: 'Vereinsaktivitäten', ar: 'أنشطة الجمعية' },
+  },
+  gallery: {
+    icon: Images,
+    label: { tr: 'Resim Galerisi', de: 'Bildergalerie', ar: 'معرض الصور' },
+  },
+};
+
 export function HomePage({
   t,
   lang,
   config,
+  privateConfig,
   livePrayerTimes,
   prayerSource,
   hijriDate,
   religiousDays,
   announcements,
   events,
+  galleryPhotos,
+  syncLogs,
+  githubStatus,
   themeMap,
   canEdit = false,
+  canEditBoard = false,
+  canEditAssociation = false,
+  canEditGallery = false,
   heroMedia,
   onChangeHeroMedia,
   onNavigate,
+  onSaveAnnouncement,
+  onDeleteAnnouncement,
+  onTogglePin,
+  onSavePublicConfig,
+  onSavePrivateConfig,
+  onSaveEvent,
+  onDeleteEvent,
+  onDownloadJsonBackup,
+  onSeedPublicSamples,
+  onSaveGalleryPhotos,
+  initialSubTab,
+  subTabTrigger,
+  subTabColors = {},
+  onChangeSubTabColor,
+  canEditColors = false,
 }: HomePageProps) {
+  const [subTab, setSubTab] = useState<HomeSubTab>(initialSubTab || 'board');
   const [copiedIban, setCopiedIban] = useState(false);
   const [showMediaControls, setShowMediaControls] = useState(false);
   const heroInputRef = useRef<HTMLInputElement>(null);
+  const subSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (subTabTrigger && initialSubTab) {
+      setSubTab(initialSubTab);
+      subSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [subTabTrigger, initialSubTab]);
+
+  const jumpToSubTab = (target: HomeSubTab) => {
+    setSubTab(target);
+    setTimeout(() => {
+      subSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
 
   const handleHeroFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !onChangeHeroMedia) return;
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 1400, 0.84);
+      const dataUrl = await compressImageFileToDataUrl(file, 1400, 1000, 0.84);
       onChangeHeroMedia({
         dataUrl,
         height: heroMedia?.height ?? 340,
@@ -123,21 +233,6 @@ export function HomePage({
     return 'fajr';
   }, [livePrayerTimes]);
 
-  const sortedAnnouncements = useMemo(() => {
-    return [...announcements]
-      .sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-        return b.date.localeCompare(a.date);
-      })
-      .slice(0, 4);
-  }, [announcements]);
-
-  const nextReligious = useMemo(() => religiousDays.slice(0, 3), [religiousDays]);
-
-  const upcomingEvents = useMemo(() => {
-    return [...events].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
-  }, [events]);
-
   const handleCopyIban = async () => {
     try {
       await navigator.clipboard.writeText(config.iban);
@@ -147,6 +242,8 @@ export function HomePage({
       // Ignore clipboard failures in restricted iframes
     }
   };
+
+  const activeColor = subTabColors[`home:${subTab}`];
 
   return (
     <div className="space-y-6">
@@ -158,20 +255,20 @@ export function HomePage({
         <div
           className={`${
             showRightHeroSlot ? 'lg:col-span-6' : 'lg:col-span-12'
-          } p-6 sm:p-10 flex flex-col justify-between gap-6`}
+          } min-w-0 p-4 sm:p-8 lg:p-10 flex flex-col justify-between gap-5 sm:gap-6`}
         >
-          <div className="space-y-5">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
+          <div className="space-y-4 sm:space-y-5 min-w-0">
+            <div className="flex items-center justify-between gap-3 sm:gap-4 min-w-0">
+              <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
                 <img
                   src="/assets/ditib-logo.png"
                   alt="DITIB Logo"
-                  className="h-14 sm:h-16 w-auto object-contain shrink-0"
+                  className="h-12 sm:h-16 w-auto object-contain shrink-0"
                   referrerPolicy="no-referrer"
                 />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium opacity-75">{t.homeWelcomeKicker}</p>
-                  <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
+                  <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight leading-tight break-words">
                     {config.clubName}
                   </h1>
                 </div>
@@ -209,19 +306,19 @@ export function HomePage({
             <button
               type="button"
               style={btnStyle}
-              onClick={() => onNavigate('board')}
+              onClick={() => jumpToSubTab('board')}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors cursor-pointer"
             >
-              {t.navBoard}
+              {SUB_TAB_META.board.label[lang]}
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('qibla')}
+              onClick={() => jumpToSubTab('prayers')}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] transition-colors cursor-pointer"
             >
               <Compass className="w-4 h-4 text-[#15803D]" />
-              {lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble'}
+              {SUB_TAB_META.prayers.label[lang]}
             </button>
             <button
               type="button"
@@ -241,7 +338,7 @@ export function HomePage({
         </div>
 
         {showRightHeroSlot && (
-          <div className="lg:col-span-6 flex flex-col border-t lg:border-t-0 lg:border-s border-[#E2E5E9] bg-[#F8F9FA]">
+          <div className="lg:col-span-6 min-w-0 flex flex-col border-t lg:border-t-0 lg:border-s border-[#E2E5E9] bg-[#F8F9FA]">
             <input
               ref={heroInputRef}
               type="file"
@@ -277,9 +374,7 @@ export function HomePage({
                         }`}
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>
-                          {lang === 'de' ? 'Größe' : lang === 'ar' ? 'الحجم' : 'Boyut'}
-                        </span>
+                        <span>{lang === 'de' ? 'Größe' : lang === 'ar' ? 'الحجم' : 'Boyut'}</span>
                       </button>
                       <button
                         type="button"
@@ -405,185 +500,282 @@ export function HomePage({
         )}
       </section>
 
-      {/* DITIB Prayer Times + Compact Qibla Compass Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <section
-          style={cardStyle}
-          className="lg:col-span-8 bg-white border border-[#E2E5E9] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Clock className="w-4 h-4 text-[#E3010B]" />
-              <h2 className="text-base font-semibold">DITIB {t.prayerTimesTitle}</h2>
-              <span className="text-xs opacity-70">
-                · {config.prayerCity} · {prayerSource === 'diyanet' ? 'Diyanet / DITIB' : 'Manuel'}
-                {hijriDate ? ` · ${hijriDate}` : ''}
-              </span>
-            </div>
-            <p className="text-xs opacity-80 tabular-nums font-medium" dir="ltr">
-              {t.jumuah}: {livePrayerTimes.jumuah1} / {livePrayerTimes.jumuah2}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {PRAYER_ORDER.map((key) => {
-              const isNext = nextPrayerKey === key;
+      {/* Excel-style Registerkarte Sub-Tabs BELOW the Hero (NOT in the top bar!) */}
+      <div ref={subSectionRef} className="scroll-mt-24 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CFD5DE] pt-1">
+          <div className="flex items-end gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+            {SUB_TAB_ORDER.map((key) => {
+              const meta = SUB_TAB_META[key];
+              const Icon = meta.icon;
+              const active = subTab === key;
+              const bg = subTabColors[`home:${key}`];
+              const txt = getSubTabTextColor(bg);
               return (
-                <div
+                <button
                   key={key}
-                  className={`p-3.5 rounded-xl border flex flex-col gap-1 ${
-                    isNext
-                      ? 'bg-[#FDF2F2] border-[#E3010B]/40 text-[#14181F]'
-                      : 'bg-[#F8F9FA] border-[#E2E5E9] text-[#14181F]'
+                  type="button"
+                  onClick={() => setSubTab(key)}
+                  style={
+                    bg
+                      ? {
+                          backgroundColor: bg,
+                          color: txt,
+                          borderColor: active ? '#E3010B' : 'rgba(0,0,0,0.16)',
+                          borderBottomColor: active ? bg : undefined,
+                        }
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-t-xl border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? `px-4 py-2.5 text-sm font-bold -mb-[1px] ${
+                          bg ? 'ring-2 ring-[#E3010B]/30' : 'bg-white text-[#E3010B] border-[#CFD5DE] border-b-white'
+                        }`
+                      : `px-3 py-2 text-xs font-medium ${
+                          bg ? 'opacity-85 hover:opacity-100' : 'bg-[#E9EDF3] text-[#374151] border-[#CFD5DE] hover:bg-white/80'
+                        }`
                   }`}
                 >
-                  <span className="text-xs font-medium text-[#525B68]">
-                    {t[key]}
-                    {isNext ? ` · ${t.nextPrayerLabel}` : ''}
-                  </span>
-                  <span
-                    className={`font-mono text-2xl font-semibold tabular-nums ${
-                      isNext ? 'text-[#E3010B]' : 'text-[#14181F]'
-                    }`}
-                    dir="ltr"
-                  >
-                    {livePrayerTimes[key]}
-                  </span>
-                </div>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{meta.label[lang]}</span>
+                </button>
               );
             })}
           </div>
-        </section>
 
-        {/* Compact Qibla Compass Card */}
-        <section
-          style={cardStyle}
-          className="lg:col-span-4 bg-white border border-[#E2E5E9] rounded-2xl p-5 flex flex-col items-center justify-between gap-2"
-        >
-          <div className="w-full flex items-center justify-between">
-            <h2 className="text-base font-semibold flex items-center gap-2">
-              <Compass className="w-4 h-4 text-[#15803D]" />
-              <span>{lang === 'de' ? 'Qibla-Kompass' : lang === 'ar' ? 'بوصلة القبلة' : 'Kıble Pusulası'}</span>
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('qibla')}
-              className="text-xs font-semibold text-[#E3010B] hover:underline cursor-pointer"
-            >
-              {t.viewAll}
-            </button>
+          {canEditColors && onChangeSubTabColor && (
+            <div className="pb-1.5 shrink-0">
+              <SubTabPaletteButton
+                lang={lang}
+                label={SUB_TAB_META[subTab].label[lang]}
+                value={activeColor}
+                onChange={(hex) => onChangeSubTabColor(`home:${subTab}`, hex)}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Sub-Tab 1: Dijital Pano */}
+        {subTab === 'board' && (
+          <BoardPage
+            t={t}
+            lang={lang}
+            announcements={announcements}
+            religiousDays={religiousDays}
+            isAdmin={canEditBoard}
+            onSaveAnnouncement={onSaveAnnouncement}
+            onDeleteAnnouncement={onDeleteAnnouncement}
+            onTogglePin={onTogglePin}
+          />
+        )}
+
+        {/* Sub-Tab 2: Namaz Vakitleri + Kıble Pusulası + İletişim */}
+        {subTab === 'prayers' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+              <section
+                style={cardStyle}
+                className="lg:col-span-8 min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-6 flex flex-col justify-between gap-4"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <Clock className="w-4 h-4 text-[#E3010B] shrink-0" />
+                    <h2 className="text-base font-semibold">DITIB {t.prayerTimesTitle}</h2>
+                    <span className="text-xs opacity-70 break-words">
+                      · {config.prayerCity} · {prayerSource === 'diyanet' ? 'Diyanet / DITIB' : 'Manuel'}
+                      {hijriDate ? ` · ${hijriDate}` : ''}
+                    </span>
+                  </div>
+                  <p className="text-xs opacity-80 tabular-nums font-medium" dir="ltr">
+                    {t.jumuah}: {livePrayerTimes.jumuah1} / {livePrayerTimes.jumuah2}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {PRAYER_ORDER.map((key) => {
+                    const isNext = nextPrayerKey === key;
+                    return (
+                      <div
+                        key={key}
+                        className={`p-3.5 rounded-xl border flex flex-col gap-1 ${
+                          isNext
+                            ? 'bg-[#FDF2F2] border-[#E3010B]/40 text-[#14181F]'
+                            : 'bg-[#F8F9FA] border-[#E2E5E9] text-[#14181F]'
+                        }`}
+                      >
+                        <span className="text-xs font-medium text-[#525B68]">
+                          {t[key]}
+                          {isNext ? ` · ${t.nextPrayerLabel}` : ''}
+                        </span>
+                        <span
+                          className={`font-mono text-xl sm:text-2xl font-semibold tabular-nums ${
+                            isNext ? 'text-[#E3010B]' : 'text-[#14181F]'
+                          }`}
+                          dir="ltr"
+                        >
+                          {livePrayerTimes[key]}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section
+                style={cardStyle}
+                className="lg:col-span-4 min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-between gap-2"
+              >
+                <div className="w-full flex items-center justify-between">
+                  <h2 className="text-base font-semibold flex items-center gap-2">
+                    <Compass className="w-4 h-4 text-[#15803D]" />
+                    <span>{lang === 'de' ? 'Qibla-Kompass' : lang === 'ar' ? 'بوصلة القبلة' : 'Kıble Pusulası'}</span>
+                  </h2>
+                </div>
+                <QiblaCompass lang={lang} compact />
+              </section>
+            </div>
+
+            {/* Full Interactive Qibla Compass View */}
+            <section className="bg-white border border-[#E2E5E9] rounded-2xl p-5 sm:p-6">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-2 max-w-md">
+                  <h3 className="text-base font-bold text-[#14181F]">
+                    {lang === 'de' ? 'Qibla-Richtung (Burscheid)' : lang === 'ar' ? 'اتجاه القبلة' : 'Kıble Yönü (Burscheid)'}
+                  </h3>
+                  <p className="text-sm text-[#525B68] leading-relaxed">
+                    {lang === 'de'
+                      ? 'Die Qibla von Burscheid nach Mekka liegt bei ca. 127,6° (Südosten). Aktivieren Sie den Kompass für die Live-Ausrichtung auf dem Handy.'
+                      : lang === 'ar'
+                      ? 'اتجاه القبلة من بورشيد إلى مكة حوالي 127.6 درجة جنوب شرق.'
+                      : 'Burscheid için Kâbe yönü yaklaşık 127,6° (Güneydoğu) açısındadır. Telefonunuzdan canlı pusula sensörünü açarak kıbleyi bulabilirsiniz.'}
+                  </p>
+                </div>
+                <div className="flex justify-center">
+                  <QiblaCompass lang={lang} />
+                </div>
+              </div>
+            </section>
           </div>
-          <QiblaCompass lang={lang} compact />
-        </section>
-      </div>
+        )}
 
-      {/* Digital Noticeboard Preview (with Automatic Religious Days!) + Kontaktdaten */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <section
-          style={cardStyle}
-          className="lg:col-span-8 bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
-        >
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9]">
-            <h2 className="text-base font-semibold">{t.latestBoardTitle}</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('board')}
-              className="text-xs font-semibold text-[#E3010B] hover:underline whitespace-nowrap cursor-pointer"
-            >
-              {t.viewAll}
-            </button>
-          </div>
+        {/* Sub-Tab 3: Dini Ay ve Günler + Takvim */}
+        {subTab === 'religious' && (
+          <div className="space-y-6">
+            <section className="bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <Moon className="w-5 h-5 text-[#15803D]" />
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-[#14181F]">
+                    {lang === 'de'
+                      ? 'Dini Ay ve Günler / Islamische Gedenktage'
+                      : lang === 'ar'
+                      ? 'الأشهر والأيام الدينية المباركة'
+                      : 'Dini Ay ve Günler (Otomatik)'}
+                  </h2>
+                  <p className="text-xs text-[#525B68]">
+                    {lang === 'de'
+                      ? 'Kandil-Nächte, Ramadan, Feste und heilige Monate automatisch berechnet.'
+                      : lang === 'ar'
+                      ? 'ليالي القنديل وشهر رمضان والأعياد الدينية.'
+                      : 'Üç aylar, kandil geceleri, Ramazan ve bayramlar Hicri takvimden otomatik hesaplanır.'}
+                  </p>
+                </div>
+              </div>
 
-          {/* Automatic Religious Days & Nights Strip inside Digital Noticeboard */}
-          {nextReligious.length > 0 && (
-            <div className="px-6 py-4 bg-[#F0FDF4]/60 border-b border-[#E2E5E9] space-y-2.5">
-              <p className="text-xs font-semibold text-[#15803D] flex items-center gap-1.5">
-                <Moon className="w-3.5 h-3.5" />
-                {lang === 'de'
-                  ? 'Nächste religiöse Tage & Nächte (automatisch)'
-                  : lang === 'ar'
-                  ? 'الأيام والليالي الدينية القادمة (تلقائي)'
-                  : 'Yaklaşan Dini Gün ve Geceler (Otomatik)'}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {nextReligious.map((rd) => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {religiousDays.map((rd) => {
                   const days = getDaysRemaining(rd.date);
                   return (
                     <div
                       key={rd.id}
-                      className="bg-white border border-[#15803D]/25 rounded-xl px-3.5 py-2.5 text-[#14181F]"
+                      className="rounded-xl border border-[#15803D]/25 bg-[#F0FDF4]/60 p-4 flex flex-col justify-between gap-2"
                     >
-                      <div className="text-[11px] font-mono text-[#15803D] tabular-nums" dir="ltr">
-                        {formatDateDisplay(rd.date, lang)} ·{' '}
-                        {days === 0
-                          ? lang === 'de' ? 'Heute' : lang === 'ar' ? 'اليوم' : 'Bugün'
-                          : lang === 'de' ? `${days} Tg.` : lang === 'ar' ? `${days} ي` : `${days} gün`}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#15803D]">
+                          <span dir="ltr">{formatDateDisplay(rd.date, lang)}</span>
+                          <span className="font-bold">
+                            {days === 0
+                              ? lang === 'de' ? 'Heute' : lang === 'ar' ? 'اليوم' : 'Bugün'
+                              : days > 0
+                              ? lang === 'de' ? `in ${days} Tg.` : lang === 'ar' ? `بعد ${days} ي` : `${days} gün kaldı`
+                              : lang === 'de' ? 'Vergangen' : lang === 'ar' ? 'مضى' : 'Geçti'}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-bold text-[#14181F]">{rd.title[lang]}</h3>
+                        <p className="text-xs text-[#15803D] font-medium">{rd.hijriLabel}</p>
                       </div>
-                      <p className="text-xs font-semibold mt-0.5">{rd.title[lang]}</p>
+                      <p className="text-xs text-[#525B68] leading-relaxed">{rd.description[lang]}</p>
                     </div>
                   );
                 })}
               </div>
-            </div>
-          )}
+            </section>
 
-          {sortedAnnouncements.length === 0 ? (
-            <p className="p-6 text-sm opacity-75">{t.emptyBoard}</p>
-          ) : (
-            <div className="divide-y divide-[#E2E5E9]">
-              {sortedAnnouncements.map((item) => (
-                <article key={item.id} className="p-6 space-y-2 hover:bg-[#F8F9FA]/60 transition-colors">
-                  <div className="flex flex-wrap items-center gap-2 text-xs opacity-70">
-                    {item.pinned && (
-                      <>
-                        <span className="inline-flex items-center gap-1 font-semibold text-[#E3010B]">
-                          <Pin className="w-3 h-3" />
-                          {t.pinnedLabel}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                      </>
-                    )}
-                    <span>{t.annCategories[item.category]}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{formatDateDisplay(item.date, lang)}</span>
-                    {item.authorName && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.authorName}</span>
-                      </>
-                    )}
-                  </div>
-                  <h3 className="text-base font-semibold">{item.title}</h3>
-                  <p className="text-sm opacity-80 leading-relaxed whitespace-pre-line max-w-3xl">
-                    {item.body}
-                  </p>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+            <CommunityCalendar lang={lang} events={events} defaultView="yearly" />
+          </div>
+        )}
 
-        {/* Kontaktdaten sidebar */}
-        <aside className="lg:col-span-4 space-y-6">
-          <section
-            style={cardStyle}
-            className="bg-white border border-[#E2E5E9] rounded-2xl p-6 space-y-4"
-          >
-            <h2 className="text-base font-semibold pb-3 border-b border-[#E2E5E9]">
-              {t.contactTitle}
-            </h2>
-            <dl className="space-y-3 text-sm">
+        {/* Sub-Tab 4: Dernek Faaliyetleri + Etkinlik Takvimi */}
+        {subTab === 'association' && (
+          <div className="space-y-6">
+            <CommunityCalendar lang={lang} events={events} defaultView="monthly" />
+            <AssociationPage
+              t={t}
+              lang={lang}
+              isAdmin={canEditAssociation}
+              publicConfig={config}
+              privateConfig={privateConfig}
+              events={events}
+              syncLogs={syncLogs}
+              githubStatus={githubStatus}
+              onSavePublicConfig={onSavePublicConfig}
+              onSavePrivateConfig={onSavePrivateConfig}
+              onSaveEvent={onSaveEvent}
+              onDeleteEvent={onDeleteEvent}
+              onDownloadJsonBackup={onDownloadJsonBackup}
+              onSeedPublicSamples={onSeedPublicSamples}
+            />
+          </div>
+        )}
+
+        {/* Sub-Tab 5: Resim Galerisi */}
+        {subTab === 'gallery' && (
+          <GalleryPage
+            lang={lang}
+            photos={galleryPhotos}
+            canEdit={canEditGallery}
+            onChange={onSaveGalleryPhotos}
+          />
+        )}
+      </div>
+
+      {/* Contact & Donation Details Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pt-2">
+        <section
+          style={cardStyle}
+          className="lg:col-span-8 min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9]">
+            <h2 className="text-base font-semibold">{t.contactTitle}</h2>
+            <button
+              type="button"
+              onClick={() => jumpToSubTab('association')}
+              className="text-xs font-semibold text-[#E3010B] hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              {SUB_TAB_META.association.label[lang]}
+            </button>
+          </div>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt className="text-xs opacity-70">{t.addressLabel}</dt>
+              <dd className="font-medium mt-0.5">
+                {config.legalName}
+                <br />
+                {config.street}, {config.postalCity}
+              </dd>
+            </div>
+            <div className="space-y-2">
               <div>
-                <dt className="text-xs opacity-70">{t.addressLabel}</dt>
-                <dd className="font-medium mt-0.5">
-                  {config.legalName}
-                  <br />
-                  {config.street}
-                  <br />
-                  {config.postalCity}
-                </dd>
-              </div>
-              <div className="pt-2 border-t border-[#E2E5E9]">
                 <dt className="text-xs opacity-70">{t.phoneLabel}</dt>
                 <dd className="font-mono font-medium mt-0.5 tabular-nums" dir="ltr">
                   <a href={`tel:${config.phone.replace(/\s+/g, '')}`} className="hover:text-[#E3010B]">
@@ -592,105 +784,57 @@ export function HomePage({
                 </dd>
               </div>
               {config.publicEmail && (
-                <div className="pt-2 border-t border-[#E2E5E9]">
+                <div>
                   <dt className="text-xs opacity-70">{t.emailLabel}</dt>
-                  <dd className="font-medium mt-0.5 flex items-center gap-1.5" dir="ltr">
+                  <dd className="font-medium mt-0.5 flex items-center gap-1.5 min-w-0" dir="ltr">
                     <Mail className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                    <a href={`mailto:${config.publicEmail}`} className="hover:text-[#E3010B] truncate">
+                    <a href={`mailto:${config.publicEmail}`} className="hover:text-[#E3010B] truncate min-w-0">
                       {config.publicEmail}
                     </a>
                   </dd>
                 </div>
               )}
-              {config.openingHours && (
-                <div className="pt-2 border-t border-[#E2E5E9]">
-                  <dt className="text-xs opacity-70">{t.openingHoursLabel}</dt>
-                  <dd className="mt-0.5">{config.openingHours}</dd>
-                </div>
-              )}
-              {config.iban && (
-                <div className="pt-2 border-t border-[#E2E5E9]">
-                  <dt className="text-xs opacity-70">
-                    {t.bankLabel}: {config.bankName}
-                  </dt>
-                  <dd className="mt-1 flex items-center justify-between gap-2 bg-[#F8F9FA] text-[#14181F] border border-[#E2E5E9] rounded-xl px-2.5 py-2">
-                    <span className="font-mono text-xs truncate tabular-nums" dir="ltr">
-                      {config.iban}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyIban}
-                      className="text-[#525B68] hover:text-[#14181F] shrink-0 cursor-pointer"
-                      aria-label="Copy IBAN"
-                    >
-                      {copiedIban ? (
-                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </dd>
-                  {config.bic && (
-                    <p className="text-xs font-mono opacity-70 mt-1" dir="ltr">
-                      {t.bicLabel}: {config.bic}
-                    </p>
-                  )}
-                </div>
-              )}
-            </dl>
-          </section>
-
-          <section
-            style={cardStyle}
-            className="bg-white border border-[#E2E5E9] rounded-2xl p-6 space-y-2"
-          >
-            <h3 className="text-sm font-semibold">{t.funeralFundTitle}</h3>
-            <p className="text-xs opacity-80 leading-relaxed">{config.funeralFundNote}</p>
-          </section>
-        </aside>
-      </div>
-
-      {/* Events Section (Full width — tea room photo removed as requested) */}
-      <section
-        style={cardStyle}
-        className="bg-white border border-[#E2E5E9] rounded-2xl flex flex-col overflow-hidden"
-      >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9]">
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[#E3010B]" />
-            <h2 className="text-base font-semibold">{t.upcomingEventsTitle}</h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('association')}
-            className="text-xs font-semibold text-[#E3010B] hover:underline whitespace-nowrap cursor-pointer"
-          >
-            {t.viewAll}
-          </button>
-        </div>
-        {upcomingEvents.length === 0 ? (
-          <p className="p-6 text-sm opacity-75">{t.noRecordsLabel}</p>
-        ) : (
-          <div className="divide-y divide-[#E2E5E9]">
-            {upcomingEvents.map((ev) => (
-              <div key={ev.id} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <p className="text-xs opacity-70">
-                    {t.evtCategories[ev.category]}
-                    {ev.location ? ` · ${ev.location}` : ''}
+            </div>
+            {config.iban && (
+              <div className="sm:col-span-2 pt-2 border-t border-[#E2E5E9]">
+                <dt className="text-xs opacity-70">
+                  {t.bankLabel}: {config.bankName}
+                </dt>
+                <dd className="mt-1 flex items-center justify-between gap-2 min-w-0 bg-[#F8F9FA] text-[#14181F] border border-[#E2E5E9] rounded-xl px-2.5 py-2">
+                  <span className="font-mono text-xs truncate min-w-0 flex-1 tabular-nums" dir="ltr">
+                    {config.iban}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyIban}
+                    className="text-[#525B68] hover:text-[#14181F] shrink-0 cursor-pointer"
+                    aria-label="Copy IBAN"
+                  >
+                    {copiedIban ? (
+                      <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </dd>
+                {config.bic && (
+                  <p className="text-xs font-mono opacity-70 mt-1" dir="ltr">
+                    {t.bicLabel}: {config.bic}
                   </p>
-                  <h3 className="text-sm font-semibold">{ev.title}</h3>
-                  {ev.description && <p className="text-xs opacity-80">{ev.description}</p>}
-                </div>
-                <div className="text-xs font-mono font-medium tabular-nums shrink-0" dir="ltr">
-                  {formatDateDisplay(ev.date, lang)}
-                  {ev.time ? ` · ${ev.time}` : ''}
-                </div>
+                )}
               </div>
-            ))}
-          </div>
-        )} 
-      </section>
+            )}
+          </dl>
+        </section>
+
+        <section
+          style={cardStyle}
+          className="lg:col-span-4 bg-white border border-[#E2E5E9] rounded-2xl p-6 space-y-2"
+        >
+          <h3 className="text-sm font-semibold">{t.funeralFundTitle}</h3>
+          <p className="text-xs opacity-80 leading-relaxed">{config.funeralFundNote}</p>
+        </section>
+      </div>
     </div>
   );
 }

@@ -98,6 +98,45 @@ export function getInitials(fullName: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+export function splitFullName(fullName: string): { firstName: string; lastName: string } {
+  const clean = (fullName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return { firstName: '', lastName: '' };
+  const idx = clean.lastIndexOf(' ');
+  if (idx === -1) return { firstName: clean, lastName: '' };
+  return {
+    firstName: clean.slice(0, idx).trim(),
+    lastName: clean.slice(idx + 1).trim(),
+  };
+}
+
+export function joinFullName(firstName: string, lastName: string): string {
+  return `${(firstName || '').trim()} ${(lastName || '').trim()}`.replace(/\s+/g, ' ').trim();
+}
+
+export function getTopMonthlyFees(
+  members: Array<{ monthlyFee?: number }>,
+  limit = 8,
+): number[] {
+  const FALLBACK_FEES = [10, 15, 20, 25, 30, 40, 50, 100];
+  const counts = new Map<number, number>();
+  for (const m of members) {
+    const val = Math.round((Number(m.monthlyFee) || 0) * 100) / 100;
+    if (val >= 10) {
+      counts.set(val, (counts.get(val) || 0) + 1);
+    }
+  }
+  const ranked = Array.from(counts.entries())
+    .sort((a, b) => (b[1] !== a[1] ? b[1] - a[1] : a[0] - b[0]))
+    .map(([fee]) => fee);
+
+  const result: number[] = [];
+  for (const f of [...ranked, ...FALLBACK_FEES]) {
+    if (!result.includes(f)) result.push(f);
+    if (result.length >= limit) break;
+  }
+  return result.sort((a, b) => a - b);
+}
+
 export function compressImageFileToDataUrl(
   fileOrBlob: Blob,
   maxWidth = 360,

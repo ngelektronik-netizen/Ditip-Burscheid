@@ -296,7 +296,10 @@ export function QiblaCompass({ lang, compact = false }: QiblaCompassProps) {
       )}
 
       {/* Compass SVG Dial */}
-      <div className="relative select-none" style={{ width: size, height: size }}>
+      <div
+        className="relative select-none mx-auto"
+        style={{ width: size, height: size, maxWidth: '100%', aspectRatio: '1 / 1' }}
+      >
         {/* Fixed top phone-heading pointer */}
         <div
           aria-hidden="true"

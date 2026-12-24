@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Camera,
   Check,
@@ -9,9 +10,12 @@ import {
   Plus,
   Search,
   Trash2,
+  UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { ExcelImportModal, type ImportedMemberDraft } from '../components/ExcelImportModal';
+import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
 import {
@@ -22,8 +26,11 @@ import {
   formatMemberNo,
   getInitials,
   getNextMemberNumber,
+  getTopMonthlyFees,
   inferMemberGenderFromNo,
+  joinFullName,
   type MemberGender,
+  splitFullName,
   todayIso,
 } from '../lib/format';
 import {
@@ -36,6 +43,7 @@ import {
   type MonthKey,
   type PaymentMethod,
 } from '../types';
+import { MemberProfilePage } from './MemberProfilePage';
 
 interface MembersPageProps {
   t: Translations;
@@ -59,6 +67,18 @@ interface MembersPageProps {
   onToggleMonth: (member: Member, year: number, month: MonthKey) => Promise<void>;
   onTogglePaymentMethod: (member: Member, method: PaymentMethod) => Promise<void>;
   onJumpToTaxPdf: (memberId: string) => void;
+  // Sub-tab integration for Profilim
+  canViewList?: boolean;
+  initialSubTab?: 'list' | 'profile';
+  profileSubTabTrigger?: number;
+  user?: User | null;
+  ownMember?: Member | null;
+  ownPhotoUrl?: string | null;
+  onUpdateOwnPhoto?: (memberId: string | null, dataUrl: string | null) => Promise<void>;
+  onOpenLogin?: () => void;
+  subTabColors?: Record<string, string>;
+  onChangeSubTabColor?: (key: string, color: string | null) => void;
+  canEditColors?: boolean;
 }
 
 const JOIN_YEARS = Array.from({ length: 57 }, (_, i) => 2030 - i); // 2030..1974
@@ -81,7 +101,32 @@ export function MembersPage({
   onToggleMonth,
   onTogglePaymentMethod,
   onJumpToTaxPdf,
+  canViewList = true,
+  initialSubTab,
+  profileSubTabTrigger,
+  user = null,
+  ownMember = null,
+  ownPhotoUrl = null,
+  onUpdateOwnPhoto,
+  onOpenLogin,
+  subTabColors = {},
+  onChangeSubTabColor,
+  canEditColors = false,
 }: MembersPageProps) {
+  const [subTab, setSubTab] = useState<'list' | 'profile'>(
+    !canViewList ? 'profile' : initialSubTab || 'list',
+  );
+
+  useEffect(() => {
+    if (!canViewList) setSubTab('profile');
+  }, [canViewList]);
+
+  useEffect(() => {
+    if (profileSubTabTrigger && initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [profileSubTabTrigger, initialSubTab]);
+
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -91,7 +136,8 @@ export function MembersPage({
 
   // Form states
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [fullName, setFullName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [gender, setGender] = useState<MemberGender>('E');
   const [memberNo, setMemberNo] = useState('');
   const [phone, setPhone] = useState('');
@@ -100,13 +146,15 @@ export function MembersPage({
   const [email, setEmail] = useState('');
   const [joinDate, setJoinDate] = useState(todayIso());
   const [status, setStatus] = useState<MemberStatus>('active');
-  const [monthlyFee, setMonthlyFee] = useState('15');
+  const [monthlyFee, setMonthlyFee] = useState('10');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [biography, setBiography] = useState('');
   const [photoDraft, setPhotoDraft] = useState<string | null | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [idError, setIdError] = useState<string | null>(null);
   const [assigningIds, setAssigningIds] = useState(false);
+
+  const topFeeOptions = useMemo(() => getTopMonthlyFees(members, 8), [members]);
 
   const missingIdCount = useMemo(
     () => members.filter((m) => !m.memberNo?.trim()).length,
@@ -164,7 +212,8 @@ export function MembersPage({
 
   const openNewForm = () => {
     setEditingMember(null);
-    setFullName('');
+    setFirstName('');
+    setLastName('');
     setGender('E');
     setMemberNo(formatMemberNo(getNextMemberNumber(members, 'E'), 'E'));
     setPhone('');
@@ -173,7 +222,7 @@ export function MembersPage({
     setEmail('');
     setJoinDate(todayIso());
     setStatus('active');
-    setMonthlyFee('15');
+    setMonthlyFee('10');
     setPaymentMethod('cash');
     setBiography('');
     setPhotoDraft(null);
@@ -183,8 +232,10 @@ export function MembersPage({
 
   const openEditForm = (m: Member) => {
     const inferred = inferMemberGenderFromNo(m.memberNo);
+    const parts = splitFullName(m.fullName);
     setEditingMember(m);
-    setFullName(m.fullName);
+    setFirstName(parts.firstName);
+    setLastName(parts.lastName);
     setGender(inferred);
     setMemberNo(m.memberNo || formatMemberNo(getNextMemberNumber(members, inferred), inferred));
     setPhone(m.phone || '');
@@ -193,7 +244,7 @@ export function MembersPage({
     setEmail(m.email || '');
     setJoinDate(m.joinDate || '');
     setStatus(m.status);
-    setMonthlyFee(String(m.monthlyFee ?? 0));
+    setMonthlyFee(String(m.monthlyFee >= 10 ? m.monthlyFee : 10));
     setPaymentMethod(m.paymentMethod);
     setBiography(m.biography || '');
     setPhotoDraft(memberPhotos[m.id] || null);
@@ -223,7 +274,8 @@ export function MembersPage({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim()) return;
+    const combinedName = joinFullName(firstName, lastName);
+    if (!combinedName) return;
     const normalizedNo = memberNo.trim().toUpperCase();
     if (normalizedNo) {
       const dup = members.find(
@@ -241,20 +293,21 @@ export function MembersPage({
       }
     }
     setIdError(null);
-    const feeNum = Number(monthlyFee.replace(',', '.'));
+    const feeRaw = Number(monthlyFee.replace(',', '.'));
+    const feeNum = Number.isFinite(feeRaw) ? Math.max(10, feeRaw) : 10;
     setSubmitting(true);
     try {
       await onSaveMember(
         {
           memberNo: normalizedNo,
-          fullName: fullName.trim(),
+          fullName: combinedName,
           phone: phone.trim(),
           address: address.trim(),
           birthDate: birthDate.trim(),
           email: email.trim(),
           joinDate: joinDate.trim(),
           status,
-          monthlyFee: Number.isFinite(feeNum) && feeNum >= 0 ? feeNum : 0,
+          monthlyFee: feeNum,
           paymentMethod,
           biography: biography.trim(),
           hasPhoto: Boolean(photoDraft),
@@ -280,8 +333,96 @@ export function MembersPage({
   const selectedPaidCount = selectedMember ? countPaidMonths(yearPayments[selectedMember.id]) : 0;
   const selectedYearTotal = selectedMember ? selectedPaidCount * (selectedMember.monthlyFee || 0) : 0;
 
+  const listColor = subTabColors['members:list'];
+  const profileColor = subTabColors['members:profile'];
+  const activeColor = subTab === 'list' ? listColor : profileColor;
+
   return (
     <div className="space-y-6">
+      {/* Registerkarte Sub-Tabs: Üye Listesi | Profilim */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canViewList && (
+            <button
+              type="button"
+              onClick={() => setSubTab('list')}
+              style={
+                listColor
+                  ? {
+                      backgroundColor: listColor,
+                      color: getSubTabTextColor(listColor),
+                      borderColor: subTab === 'list' ? '#E3010B' : 'rgba(0,0,0,0.12)',
+                    }
+                  : undefined
+              }
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-all cursor-pointer ${
+                !listColor
+                  ? subTab === 'list'
+                    ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                    : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
+                  : subTab === 'list'
+                  ? 'ring-2 ring-[#E3010B]/40'
+                  : 'opacity-85 hover:opacity-100'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              {lang === 'de' ? 'Mitgliederliste' : lang === 'ar' ? 'قائمة الأعضاء' : 'Üye Listesi'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSubTab('profile')}
+            style={
+              profileColor
+                ? {
+                    backgroundColor: profileColor,
+                    color: getSubTabTextColor(profileColor),
+                    borderColor: subTab === 'profile' ? '#E3010B' : 'rgba(0,0,0,0.12)',
+                  }
+                : undefined
+            }
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-all cursor-pointer ${
+              !profileColor
+                ? subTab === 'profile'
+                  ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                  : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
+                : subTab === 'profile'
+                ? 'ring-2 ring-[#E3010B]/40'
+                : 'opacity-85 hover:opacity-100'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            {lang === 'de' ? 'Mein Profil' : lang === 'ar' ? 'ملفي الشخصي' : 'Profilim'}
+          </button>
+        </div>
+
+        {canEditColors && onChangeSubTabColor && (
+          <SubTabPaletteButton
+            lang={lang}
+            label={
+              subTab === 'list'
+                ? lang === 'de' ? 'Mitgliederliste' : 'Üye Listesi'
+                : lang === 'de' ? 'Mein Profil' : 'Profilim'
+            }
+            value={activeColor}
+            onChange={(hex) => onChangeSubTabColor(`members:${subTab}`, hex)}
+          />
+        )}
+      </div>
+
+      {subTab === 'profile' ? (
+        <MemberProfilePage
+          lang={lang}
+          year={year}
+          user={user}
+          member={ownMember}
+          photoDataUrl={ownPhotoUrl}
+          yearPayment={ownMember ? yearPayments[ownMember.id] : undefined}
+          onUpdateOwnPhoto={onUpdateOwnPhoto || (async () => {})}
+          onOpenLogin={onOpenLogin || (() => {})}
+        />
+      ) : (
+      <>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[#E2E5E9]">
         <div>
@@ -351,30 +492,30 @@ export function MembersPage({
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#E2E5E9] border border-[#E2E5E9]">
-        <div className="bg-white p-4">
-          <p className="text-xs text-[#525B68]">{t.totalMembersCount}</p>
-          <p className="font-mono text-2xl font-semibold text-[#14181F] mt-1 tabular-nums">
+        <div className="bg-white p-3 sm:p-4 min-w-0">
+          <p className="text-xs text-[#525B68] truncate">{t.totalMembersCount}</p>
+          <p className="font-mono text-lg sm:text-2xl font-semibold text-[#14181F] mt-1 tabular-nums">
             {members.length}
           </p>
-          <p className="text-xs text-[#525B68] mt-1 tabular-nums">
+          <p className="text-[11px] sm:text-xs text-[#525B68] mt-1 tabular-nums truncate">
             {t.cashMembersLabel}: {stats.cashCount} · {t.bankMembersLabel}: {stats.bankCount}
           </p>
         </div>
-        <div className="bg-white p-4">
-          <p className="text-xs text-[#525B68]">{t.expectedYearlyLabel} ({year})</p>
-          <p className="font-mono text-2xl font-semibold text-[#14181F] mt-1 tabular-nums">
+        <div className="bg-white p-3 sm:p-4 min-w-0">
+          <p className="text-xs text-[#525B68] truncate">{t.expectedYearlyLabel} ({year})</p>
+          <p className="font-mono text-lg sm:text-2xl font-semibold text-[#14181F] mt-1 tabular-nums truncate">
             {formatCurrency(stats.expected, lang)}
           </p>
         </div>
-        <div className="bg-white p-4">
-          <p className="text-xs text-[#525B68]">{t.collectedYearlyLabel} ({year})</p>
-          <p className="font-mono text-2xl font-semibold text-[#15803D] mt-1 tabular-nums">
+        <div className="bg-white p-3 sm:p-4 min-w-0">
+          <p className="text-xs text-[#525B68] truncate">{t.collectedYearlyLabel} ({year})</p>
+          <p className="font-mono text-lg sm:text-2xl font-semibold text-[#15803D] mt-1 tabular-nums truncate">
             {formatCurrency(stats.collected, lang)}
           </p>
         </div>
-        <div className="bg-white p-4">
-          <p className="text-xs text-[#525B68]">{t.fiscalYearLabel}</p>
-          <p className="font-mono text-2xl font-semibold text-[#14181F] mt-1 tabular-nums">
+        <div className="bg-white p-3 sm:p-4 min-w-0">
+          <p className="text-xs text-[#525B68] truncate">{t.fiscalYearLabel}</p>
+          <p className="font-mono text-lg sm:text-2xl font-semibold text-[#14181F] mt-1 tabular-nums">
             {year}
           </p>
           <p className="text-xs text-[#525B68] mt-1">
@@ -415,7 +556,7 @@ export function MembersPage({
       </div>
 
       {/* Alphabetical Member List */}
-      <div className="bg-white border border-[#E2E5E9] overflow-x-auto">
+      <div className="w-full min-w-0 bg-white border border-[#E2E5E9] overflow-x-auto">
         {sortedMembers.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm text-[#525B68]">{t.emptyMembers}</p>
@@ -817,17 +958,30 @@ export function MembersPage({
                 </div>
 
                 <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      {t.fullNameLabel} *
+                      {lang === 'de' ? 'Vorname' : lang === 'ar' ? 'الاسم الأول' : 'Adı'} *
                     </label>
                     <input
                       type="text"
                       required
-                      maxLength={140}
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-[#E2E5E9] bg-white text-[#14181F]"
+                      maxLength={70}
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#525B68] mb-1">
+                      {lang === 'de' ? 'Nachname' : lang === 'ar' ? 'اسم العائلة' : 'Soyadı'} *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={70}
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
                     />
                   </div>
                   <div>
@@ -961,19 +1115,38 @@ export function MembersPage({
 
               {/* Bottom row: Monthly Fee, Payment Toggle, Join Year + Exact Join Date */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-[#E2E5E9] items-end">
-                <div>
-                  <label className="block text-xs font-medium text-[#525B68] mb-1">
-                    {t.monthlyFeeLabel} (€)
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[#525B68]">
+                    {t.monthlyFeeLabel} (€ · min. 10€)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="10000"
-                    step="0.50"
-                    value={monthlyFee}
-                    onChange={(e) => setMonthlyFee(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono tabular-nums"
-                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      aria-label="Hızlı aidat seçimi"
+                      value={topFeeOptions.includes(Number(monthlyFee)) ? String(Number(monthlyFee)) : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setMonthlyFee(e.target.value);
+                      }}
+                      className="w-full px-2 py-2 text-xs border border-[#E2E5E9] rounded-xl bg-[#F8F9FA] text-[#14181F] font-mono tabular-nums"
+                    >
+                      <option value="">
+                        {lang === 'de' ? 'Wahl' : lang === 'ar' ? 'اختيار' : 'Seç'}
+                      </option>
+                      {topFeeOptions.map((fee) => (
+                        <option key={fee} value={String(fee)}>
+                          {fee} €
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="10"
+                      max="10000"
+                      step="0.50"
+                      value={monthlyFee}
+                      onChange={(e) => setMonthlyFee(e.target.value)}
+                      className="w-full px-2.5 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono tabular-nums"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1069,6 +1242,8 @@ export function MembersPage({
           onImport={onBulkImportMembers}
           onClose={() => setImportOpen(false)}
         />
+      )}
+      </>
       )}
     </div>
   );

@@ -4,15 +4,9 @@ export const LAYOUT_ORDER_STORAGE_KEY = 'ditib_layout_order_v1';
 
 export const DEFAULT_TAB_ORDER: NavTab[] = [
   'home',
-  'board',
-  'qibla',
   'vorstand',
-  'gallery',
   'members',
   'kasse',
-  'reports',
-  'association',
-  'profile',
   'revisions',
   'access',
 ];
@@ -24,6 +18,7 @@ export const DEFAULT_KASSE_SUB_ORDER: KasseSubTab[] = [
   'contribution_cash',
   'donation',
   'expenses',
+  'reports',
 ];
 
 export const DEFAULT_COMMITTEE_ORDER: CommitteeGroup[] = [

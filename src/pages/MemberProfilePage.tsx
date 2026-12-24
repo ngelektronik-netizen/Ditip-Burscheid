@@ -39,6 +39,8 @@ export function MemberProfilePage({
 }: MemberProfilePageProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [localPreview, setLocalPreview] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!user) {
     return (
@@ -70,13 +72,20 @@ export function MemberProfilePage({
     e.target.value = '';
     if (!file) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 300, 0.8);
+      const dataUrl = await compressImageFileToDataUrl(file, 320, 320, 0.82);
+      setLocalPreview(dataUrl);
       await onUpdateOwnPhoto(member?.id || null, dataUrl);
+    } catch (err) {
+      setLocalPreview(null);
+      setErrorMsg(err instanceof Error ? err.message : 'Resim yüklenemedi.');
     } finally {
       setBusy(false);
     }
   };
+
+  const displayPhoto = localPreview || photoDataUrl || null;
 
   const paidCount = yearPayment ? countPaidMonths(yearPayment) : 0;
   const totalPaid = member ? paidCount * (member.monthlyFee || 0) : 0;
@@ -93,11 +102,11 @@ export function MemberProfilePage({
               onChange={handlePhotoSelect}
               className="hidden"
             />
-            {photoDataUrl ? (
+            {displayPhoto ? (
               <img
-                src={photoDataUrl}
+                src={displayPhoto}
                 alt={member?.fullName || user.displayName || 'Profil'}
-                className="w-24 h-24 rounded-2xl object-cover border border-[#E2E5E9]"
+                className="w-24 h-24 rounded-2xl object-cover border border-[#E2E5E9] bg-[#F8F9FA]"
               />
             ) : (
               <div className="w-24 h-24 rounded-2xl bg-[#FEF2F2] border border-[#E3010B]/25 text-[#E3010B] text-2xl font-bold flex items-center justify-center">
@@ -112,13 +121,22 @@ export function MemberProfilePage({
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[#14181F] hover:bg-[#E3010B] text-white rounded-lg cursor-pointer disabled:opacity-50"
               >
                 <Camera className="w-3.5 h-3.5" />
-                {lang === 'de' ? 'Foto' : lang === 'ar' ? 'صورة' : 'Resim'}
+                {busy ? '...' : lang === 'de' ? 'Foto' : lang === 'ar' ? 'صورة' : 'Resim'}
               </button>
-              {photoDataUrl && (
+              {displayPhoto && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onUpdateOwnPhoto(member?.id || null, null)}
+                  onClick={async () => {
+                    setBusy(true);
+                    setErrorMsg(null);
+                    try {
+                      setLocalPreview(null);
+                      await onUpdateOwnPhoto(member?.id || null, null);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                   title={lang === 'de' ? 'Foto entfernen' : lang === 'ar' ? 'حذف الصورة' : 'Resmi sil'}
                   className="p-1 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
                 >
@@ -126,6 +144,9 @@ export function MemberProfilePage({
                 </button>
               )}
             </div>
+            {errorMsg && (
+              <p className="text-[11px] text-[#E3010B] mt-1 max-w-[140px]">{errorMsg}</p>
+            )}
           </div>
 
           <div className="space-y-1.5 min-w-0">

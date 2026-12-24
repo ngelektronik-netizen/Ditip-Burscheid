@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   FileDown,
@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { ReceiptCameraModal } from '../components/ReceiptCameraModal';
+import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
 import { formatCurrency, formatDateDisplay, todayIso } from '../lib/format';
@@ -19,6 +20,7 @@ import {
   type KasseSubTab,
   type Language,
   type Member,
+  type MemberYearPayment,
   MONTH_KEYS,
   type PaymentMethod,
   type PrivateConfig,
@@ -27,6 +29,7 @@ import {
   type TransactionCategory,
   type TransactionType,
 } from '../types';
+import { ReportsPage } from './ReportsPage';
 
 interface KassePageProps {
   t: Translations;
@@ -50,6 +53,13 @@ interface KassePageProps {
     fileName: string,
   ) => Promise<void>;
   subTabOrder?: KasseSubTab[];
+  yearPayments?: Record<string, MemberYearPayment>;
+  initialSubTab?: KasseSubTab;
+  subTabTrigger?: number;
+  preselectedMemberId?: string | null;
+  subTabColors?: Record<string, string>;
+  onChangeSubTabColor?: (key: string, color: string | null) => void;
+  canEditColors?: boolean;
 }
 
 const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
@@ -60,6 +70,7 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
     contribution_cash: 'Elden Aidat',
     donation: 'Bağış',
     expenses: 'Genel Çıkışlar',
+    reports: 'Vergi / PDF',
   },
   de: {
     all: 'Übersicht',
@@ -68,6 +79,7 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
     contribution_cash: 'Beitrag Bar',
     donation: 'Spende',
     expenses: 'Ausgaben',
+    reports: 'Steuer / PDF',
   },
   ar: {
     all: 'ملخص عام',
@@ -76,6 +88,7 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
     contribution_cash: 'اشتراك نقدي',
     donation: 'التبرعات',
     expenses: 'المصروفات',
+    reports: 'الضرائب / PDF',
   },
 };
 
@@ -95,9 +108,22 @@ export function KassePage({
   onDeleteTransaction,
   onSaveReceipt,
   subTabOrder,
+  yearPayments = {},
+  initialSubTab,
+  subTabTrigger,
+  preselectedMemberId = null,
+  subTabColors = {},
+  onChangeSubTabColor,
+  canEditColors = false,
 }: KassePageProps) {
-  const [subTab, setSubTab] = useState<KasseSubTab>('all');
+  const [subTab, setSubTab] = useState<KasseSubTab>(initialSubTab || 'all');
   const [monthFilter, setMonthFilter] = useState<number | 'all'>('all');
+
+  useEffect(() => {
+    if (subTabTrigger && initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [subTabTrigger, initialSubTab]);
 
   const [modalType, setModalType] = useState<TransactionType | null>(null);
   const [category, setCategory] = useState<TransactionCategory>('tea_house');
@@ -457,8 +483,17 @@ export function KassePage({
   };
 
   const SUB_TABS: KasseSubTab[] = subTabOrder?.length
-    ? subTabOrder
-    : ['all', 'tea_house', 'contribution_bank', 'contribution_cash', 'donation', 'expenses'];
+    ? subTabOrder.includes('reports')
+      ? subTabOrder
+      : [...subTabOrder, 'reports']
+    : ['all', 'tea_house', 'contribution_bank', 'contribution_cash', 'donation', 'expenses', 'reports'];
+
+  const activeSubColor = subTabColors[`kasse:${subTab}`];
+  const cardStyleFor = (key: KasseSubTab) => {
+    const bg = subTabColors[`kasse:${key}`];
+    if (!bg) return undefined;
+    return { backgroundColor: bg, color: getSubTabTextColor(bg), borderColor: 'rgba(0,0,0,0.14)' };
+  };
 
   return (
     <div className="space-y-5">
@@ -498,39 +533,70 @@ export function KassePage({
         </div>
       </div>
 
-      {/* Excel-style Sub-Kasa Register Tabs */}
-      <div className="flex items-end gap-1.5 overflow-x-auto no-scrollbar border-b border-[#CFD5DE] pt-1">
-        {SUB_TABS.map((key) => {
-          const active = subTab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSubTab(key)}
-              className={`rounded-t-xl border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                active
-                  ? 'px-4 py-2.5 text-sm font-bold bg-white text-[#E3010B] border-[#CFD5DE] border-b-white -mb-[1px]'
-                  : 'px-3 py-2 text-xs font-medium bg-[#E9EDF3] text-[#374151] border-[#CFD5DE] hover:bg-white/80'
-              }`}
-            >
-              {subLabels[key]}
-            </button>
-          );
-        })}
+      {/* Excel-style Sub-Kasa Register Tabs with Color Palette */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CFD5DE] pt-1">
+        <div className="flex items-end gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+          {SUB_TABS.map((key) => {
+            const active = subTab === key;
+            const bg = subTabColors[`kasse:${key}`];
+            const txt = getSubTabTextColor(bg);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSubTab(key)}
+                style={
+                  bg
+                    ? {
+                        backgroundColor: bg,
+                        color: txt,
+                        borderColor: active ? '#E3010B' : 'rgba(0,0,0,0.15)',
+                        borderBottomColor: active ? bg : undefined,
+                      }
+                    : undefined
+                }
+                className={`rounded-t-xl border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? `px-4 py-2.5 text-sm font-bold -mb-[1px] ${
+                        bg ? 'ring-2 ring-[#E3010B]/30' : 'bg-white text-[#E3010B] border-[#CFD5DE] border-b-white'
+                      }`
+                    : `px-3 py-2 text-xs font-medium ${
+                        bg ? 'opacity-85 hover:opacity-100' : 'bg-[#E9EDF3] text-[#374151] border-[#CFD5DE] hover:bg-white/80'
+                      }`
+                }`}
+              >
+                {subLabels[key]}
+              </button>
+            );
+          })}
+        </div>
+
+        {canEditColors && onChangeSubTabColor && (
+          <div className="pb-1.5 shrink-0">
+            <SubTabPaletteButton
+              lang={lang}
+              label={subLabels[subTab]}
+              value={activeSubColor}
+              onChange={(hex) => onChangeSubTabColor(`kasse:${subTab}`, hex)}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Sub-Kasa KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      {/* Sub-Kasa KPI Strip (hidden on reports sub-tab for full focus) */}
+      {subTab !== 'reports' && (
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
         <button
           type="button"
           onClick={() => setSubTab('tea_house')}
-          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#E3010B]/50 cursor-pointer"
+          style={cardStyleFor('tea_house')}
+          className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#E3010B]/50 cursor-pointer"
         >
-          <p className="text-xs text-[#525B68]">{subLabels.tea_house}</p>
-          <p className="font-mono text-xl font-semibold text-[#14181F] mt-1 tabular-nums">
+          <p className="text-xs opacity-75 truncate">{subLabels.tea_house}</p>
+          <p className="font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate">
             {formatCurrency(summary.teaNet, lang)}
           </p>
-          <p className="text-[11px] text-[#525B68] mt-0.5 tabular-nums">
+          <p className="text-[11px] opacity-75 mt-0.5 tabular-nums truncate">
             +{formatCurrency(summary.teaIn, lang)} / -{formatCurrency(summary.canteenOut, lang)}
           </p>
         </button>
@@ -538,10 +604,11 @@ export function KassePage({
         <button
           type="button"
           onClick={() => setSubTab('contribution_bank')}
-          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#15803D]/50 cursor-pointer"
+          style={cardStyleFor('contribution_bank')}
+          className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
         >
-          <p className="text-xs text-[#525B68]">{subLabels.contribution_bank}</p>
-          <p className="font-mono text-xl font-semibold text-[#15803D] mt-1 tabular-nums">
+          <p className="text-xs opacity-75 truncate">{subLabels.contribution_bank}</p>
+          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${subTabColors['kasse:contribution_bank'] ? '' : 'text-[#15803D]'}`}>
             +{formatCurrency(summary.beitragBank, lang)}
           </p>
         </button>
@@ -549,10 +616,11 @@ export function KassePage({
         <button
           type="button"
           onClick={() => setSubTab('contribution_cash')}
-          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#15803D]/50 cursor-pointer"
+          style={cardStyleFor('contribution_cash')}
+          className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
         >
-          <p className="text-xs text-[#525B68]">{subLabels.contribution_cash}</p>
-          <p className="font-mono text-xl font-semibold text-[#15803D] mt-1 tabular-nums">
+          <p className="text-xs opacity-75 truncate">{subLabels.contribution_cash}</p>
+          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${subTabColors['kasse:contribution_cash'] ? '' : 'text-[#15803D]'}`}>
             +{formatCurrency(summary.beitragBar, lang)}
           </p>
         </button>
@@ -560,10 +628,11 @@ export function KassePage({
         <button
           type="button"
           onClick={() => setSubTab('donation')}
-          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#15803D]/50 cursor-pointer"
+          style={cardStyleFor('donation')}
+          className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
         >
-          <p className="text-xs text-[#525B68]">{subLabels.donation}</p>
-          <p className="font-mono text-xl font-semibold text-[#15803D] mt-1 tabular-nums">
+          <p className="text-xs opacity-75 truncate">{subLabels.donation}</p>
+          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${subTabColors['kasse:donation'] ? '' : 'text-[#15803D]'}`}>
             +{formatCurrency(summary.spendeTotal, lang)}
           </p>
         </button>
@@ -571,28 +640,30 @@ export function KassePage({
         <button
           type="button"
           onClick={() => setSubTab('all')}
-          className="text-start bg-white border border-[#E2E5E9] rounded-2xl p-4 hover:border-[#14181F]/40 cursor-pointer col-span-2 lg:col-span-1"
+          style={cardStyleFor('all')}
+          className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#14181F]/40 cursor-pointer col-span-2 lg:col-span-1"
         >
-          <p className="text-xs text-[#525B68]">{t.netBalanceLabel}</p>
+          <p className="text-xs opacity-75 truncate">{t.netBalanceLabel}</p>
           <p
-            className={`font-mono text-xl font-semibold mt-1 tabular-nums ${
-              summary.net >= 0 ? 'text-[#14181F]' : 'text-[#B91C1C]'
+            className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${
+              subTabColors['kasse:all'] ? '' : summary.net >= 0 ? 'text-[#14181F]' : 'text-[#B91C1C]'
             }`}
           >
             {formatCurrency(summary.net, lang)}
           </p>
-          <p className="text-[11px] text-[#525B68] mt-0.5 tabular-nums">
+          <p className="text-[11px] opacity-75 mt-0.5 tabular-nums truncate">
             +{formatCurrency(summary.totalIn, lang)} / -{formatCurrency(summary.totalOut, lang)}
           </p>
         </button>
       </div>
+      )}
 
       {/* Sub-Tab Views */}
       {subTab === 'tea_house' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
           {/* Tea House Income */}
-          <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#E2E5E9]">
+          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <div>
                 <h2 className="text-base font-semibold text-[#14181F]">{subLabels.tea_house} · {t.incomeTitle}</h2>
                 <p className="text-xs text-[#15803D] font-mono tabular-nums">
@@ -612,8 +683,8 @@ export function KassePage({
           </section>
 
           {/* Tea House Expense + Camera */}
-          <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-[#E2E5E9]">
+          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <div>
                 <h2 className="text-base font-semibold text-[#14181F]">{subLabels.tea_house} · {t.expenseTitle}</h2>
                 <p className="text-xs text-[#B91C1C] font-mono tabular-nums">
@@ -702,8 +773,8 @@ export function KassePage({
       {subTab === 'all' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
           {/* Income */}
-          <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#E2E5E9]">
+          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <h2 className="text-base font-semibold text-[#14181F]">{t.incomeTitle}</h2>
               <button
                 type="button"
@@ -718,8 +789,8 @@ export function KassePage({
           </section>
 
           {/* Expense */}
-          <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-[#E2E5E9]">
+          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <h2 className="text-base font-semibold text-[#14181F]">{t.expenseTitle}</h2>
               <div className="flex items-center gap-2">
                 <button
@@ -744,6 +815,24 @@ export function KassePage({
             {renderExpenseTable(visibleExpenses)}
           </section>
         </div>
+      )}
+
+      {subTab === 'reports' && (
+        <ReportsPage
+          t={t}
+          lang={lang}
+          year={year}
+          years={years}
+          onChangeYear={onChangeYear}
+          onAddYear={onAddYear}
+          members={members}
+          yearPayments={yearPayments}
+          transactions={transactions}
+          receipts={receipts}
+          publicConfig={publicConfig}
+          privateConfig={privateConfig}
+          preselectedMemberId={preselectedMemberId}
+        />
       )}
 
       {/* Add Income / Expense Modal */}

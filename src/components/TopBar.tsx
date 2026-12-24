@@ -73,12 +73,12 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="no-print sticky top-0 z-40 w-full max-w-full overflow-x-clip bg-white border-b border-[#E2E5E9]">
-      <div className="w-full min-w-0 max-w-[1440px] mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-4">
+      <div className="w-full min-w-0 max-w-[1440px] mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1 sm:gap-4">
         {/* Brand */}
         <button
           type="button"
           onClick={onOpenHome}
-          className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink cursor-pointer rounded-xl px-1 py-1 hover:bg-[#F8F9FA]"
+          className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink cursor-pointer rounded-xl px-0.5 sm:px-1 py-1 hover:bg-[#F8F9FA]"
         >
           <img
             src="/assets/ditib-logo.png"
@@ -86,7 +86,7 @@ export function TopBar({
             className="h-6 sm:h-7 w-auto object-contain shrink-0"
             referrerPolicy="no-referrer"
           />
-          <span className="font-heading text-[13px] sm:text-base font-bold tracking-tight text-[#14181F] truncate">
+          <span className="font-heading text-[12.5px] sm:text-base font-bold tracking-tight text-[#14181F] truncate">
             Ditib-Burscheid
           </span>
         </button>
@@ -98,7 +98,7 @@ export function TopBar({
             value={lang}
             onChange={(e) => onChangeLang(e.target.value as Language)}
             aria-label="Language"
-            className="sm:hidden h-8 px-1.5 text-[11px] font-bold uppercase bg-[#F8F9FA] border border-[#E2E5E9] rounded-lg text-[#14181F] cursor-pointer"
+            className="sm:hidden h-8 w-11 px-1 text-[11px] font-bold uppercase bg-[#F8F9FA] border border-[#E2E5E9] rounded-lg text-[#14181F] cursor-pointer text-center"
           >
             <option value="tr">TR</option>
             <option value="de">DE</option>

@@ -20,7 +20,8 @@ export type KasseSubTab =
   | 'contribution_bank'
   | 'contribution_cash'
   | 'donation'
-  | 'expenses';
+  | 'expenses'
+  | 'reports';
 
 export type CommitteeGroup = 'board' | 'audit' | 'advisory';
 

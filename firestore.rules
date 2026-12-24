@@ -68,6 +68,14 @@ service cloud.firestore {
         && (page in get(/databases/$(database)/documents/accessRequests/$(request.auth.uid)).data.allowedPages);
     }
 
+    function isOwnMemberRecord(memberId) {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/members/$(memberId))
+        && get(/databases/$(database)/documents/members/$(memberId)).data.email is string
+        && get(/databases/$(database)/documents/members/$(memberId)).data.email.lower() == request.auth.token.email.lower();
+    }
+
     function isOptString(data, key, maxLen) {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -517,16 +525,16 @@ service cloud.firestore {
 
     // Private isolated member portraits
     match /memberPhotos/{memberId} {
-      allow get: if isValidId(memberId) && (isStaff() || isApprovedFor('members'));
+      allow get: if isValidId(memberId) && (isStaff() || isApprovedFor('members') || isOwnMemberRecord(memberId));
       allow list: if isStaff() || isApprovedFor('members');
-      allow create: if isValidId(memberId) && isManager() && isValidMemberPhoto(incoming())
+      allow create: if isValidId(memberId) && (isManager() || isOwnMemberRecord(memberId)) && isValidMemberPhoto(incoming())
         && incoming().memberId == memberId
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(memberId) && isManager() && isValidMemberPhoto(incoming())
+      allow update: if isValidId(memberId) && (isManager() || isOwnMemberRecord(memberId)) && isValidMemberPhoto(incoming())
         && incoming().memberId == existing().memberId
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'updatedAt']);
-      allow delete: if isValidId(memberId) && isManager();
+      allow delete: if isValidId(memberId) && (isManager() || isOwnMemberRecord(memberId));
     }
 
     // Private per-member per-year payment matrix (Jan-Dez)

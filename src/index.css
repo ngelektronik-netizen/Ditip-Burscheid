@@ -18,10 +18,17 @@
 }
 
 @layer base {
-  html, body {
-    overflow-x: clip;
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body, #root {
+    width: 100%;
     max-width: 100%;
+    overflow-x: clip;
     overscroll-behavior-x: none;
+    margin: 0;
+    padding: 0;
   }
 
   html {
@@ -29,6 +36,7 @@
     color: var(--color-ink);
     background-color: var(--color-canvas);
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
 
   html[dir="rtl"] {

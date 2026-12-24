@@ -41,6 +41,7 @@ const KASSE_SUB_LABELS: Record<KasseSubTab, Record<Language, string>> = {
   contribution_cash: { tr: 'Elden Aidat', de: 'Beitrag Bar', ar: 'اشتراك نقدي' },
   donation: { tr: 'Bağış', de: 'Spende', ar: 'التبرعات' },
   expenses: { tr: 'Genel Çıkışlar', de: 'Ausgaben', ar: 'المصروفات' },
+  reports: { tr: 'Vergi / PDF', de: 'Steuer / PDF', ar: 'الضرائب / PDF' },
 };
 
 const COMMITTEE_LABELS: Record<CommitteeGroup, Record<Language, string>> = {

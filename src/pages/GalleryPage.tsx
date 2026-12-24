@@ -82,7 +82,7 @@ export function GalleryPage({ lang, photos, canEdit, onChange }: GalleryPageProp
     try {
       const results: string[] = [];
       for (const file of files.slice(0, 12)) {
-        const dataUrl = await compressImageFileToDataUrl(file, 1100, 0.78);
+        const dataUrl = await compressImageFileToDataUrl(file, 1100, 900, 0.8);
         results.push(dataUrl);
       }
       setDraftImages((prev) => [...prev, ...results]);

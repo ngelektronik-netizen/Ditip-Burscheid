@@ -73,8 +73,6 @@ import {
   type ThemeAreaKey,
 } from './lib/theme';
 import { AccessControlPage } from './pages/AccessControlPage';
-import { AssociationPage } from './pages/AssociationPage';
-import { BoardPage } from './pages/BoardPage';
 import {
   COMMITTEES_STORAGE_KEY,
   CommitteesPage,
@@ -82,7 +80,6 @@ import {
 } from './pages/CommitteesPage';
 import {
   GALLERY_STORAGE_KEY,
-  GalleryPage,
   loadGalleryPhotos,
 } from './pages/GalleryPage';
 import { loadLayoutOrder, saveLayoutOrder, type LayoutOrderConfig } from './lib/order';
@@ -92,12 +89,9 @@ import {
   loadRevisions,
   saveRevisions,
 } from './lib/revisions';
-import { HomePage, type HomeHeroMedia } from './pages/HomePage';
+import { HomePage, type HomeHeroMedia, type HomeSubTab } from './pages/HomePage';
 import { KassePage } from './pages/KassePage';
-import { MemberProfilePage } from './pages/MemberProfilePage';
 import { MembersPage } from './pages/MembersPage';
-import { QiblaPage } from './pages/QiblaPage';
-import { ReportsPage } from './pages/ReportsPage';
 import { RevisionsPage } from './pages/RevisionsPage';
 import type {
   AccessRequest,
@@ -110,6 +104,7 @@ import type {
   CustomUserPermission,
   GalleryPhoto,
   GitHubSyncStatus,
+  KasseSubTab,
   Language,
   Member,
   MemberYearPayment,
@@ -284,6 +279,27 @@ export default function App() {
     configured: false,
     repo: null,
     branch: null,
+  });
+
+  // Sub-tab navigation triggers & reactive local profile photo fallback
+  const [homeSubTab, setHomeSubTab] = useState<HomeSubTab>('board');
+  const [homeSubTabTrigger, setHomeSubTabTrigger] = useState(0);
+  const [membersSubTab, setMembersSubTab] = useState<'list' | 'profile'>('list');
+  const [membersSubTabTrigger, setMembersSubTabTrigger] = useState(0);
+  const [kasseSubTab, setKasseSubTab] = useState<KasseSubTab>('all');
+  const [kasseSubTabTrigger, setKasseSubTabTrigger] = useState(0);
+  const [ownLocalPhoto, setOwnLocalPhoto] = useState<string | null>(null);
+  const [subTabColors, setSubTabColors] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('ditib_subtab_colors_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, string>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore corrupt storage
+    }
+    return {};
   });
 
   // Layout ordering, Revisions, and Granular per-user permissions
@@ -1094,14 +1110,40 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
+        doc(db, 'themeConfig', 'subtabs'),
+        (snap) => {
+          if (!snap.exists()) return;
+          if (snap.metadata.hasPendingWrites) return;
+          const pages = (snap.data() as { pages?: Record<string, string> }).pages;
+          if (pages && typeof pages === 'object') {
+            setSubTabColors(pages);
+            try {
+              localStorage.setItem('ditib_subtab_colors_v1', JSON.stringify(pages));
+            } catch {
+              // ignore
+            }
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
         doc(db, 'appSettings', 'layout'),
         (snap) => {
           if (!snap.exists()) return;
           const d = snap.data() as Partial<LayoutOrderConfig> & { years?: number[] };
           if (Array.isArray(d.tabOrder) && Array.isArray(d.kasseSubOrder) && Array.isArray(d.committeeOrder)) {
+            const allowedTop: NavTab[] = ['home', 'vorstand', 'members', 'kasse', 'revisions', 'access'];
+            const filteredTabs = d.tabOrder.filter((k): k is NavTab => allowedTop.includes(k));
+            const missingTop = allowedTop.filter((k) => !filteredTabs.includes(k));
+            const nextKasse: KasseSubTab[] = d.kasseSubOrder.includes('reports')
+              ? d.kasseSubOrder
+              : [...d.kasseSubOrder, 'reports'];
             const nextOrder: LayoutOrderConfig = {
-              tabOrder: d.tabOrder,
-              kasseSubOrder: d.kasseSubOrder,
+              tabOrder: [...filteredTabs, ...missingTop],
+              kasseSubOrder: nextKasse,
               committeeOrder: d.committeeOrder,
             };
             setLayoutOrder(nextOrder);
@@ -2957,7 +2999,80 @@ export default function App() {
     }
   };
 
+  // Load own local fallback photo whenever signed-in user changes
+  useEffect(() => {
+    try {
+      setOwnLocalPhoto(user ? localStorage.getItem(`ditib_own_photo_${user.uid}`) : null);
+    } catch {
+      setOwnLocalPhoto(null);
+    }
+  }, [user]);
+
+  const handleChangeSubTabColor = useCallback(
+    (key: string, color: string | null) => {
+      setSubTabColors((prev) => {
+        const next = { ...prev };
+        if (color) next[key] = color;
+        else delete next[key];
+        try {
+          localStorage.setItem('ditib_subtab_colors_v1', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        if (isSuperAdmin) {
+          void setDoc(doc(db, 'themeConfig', 'subtabs'), {
+            pages: next,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [isSuperAdmin],
+  );
+
+  const navigateTo = useCallback((tab: NavTab) => {
+    if (tab === 'board') {
+      setHomeSubTab('board');
+      setHomeSubTabTrigger((n) => n + 1);
+      setActiveTab('home');
+      return;
+    }
+    if (tab === 'qibla') {
+      setHomeSubTab('prayers');
+      setHomeSubTabTrigger((n) => n + 1);
+      setActiveTab('home');
+      return;
+    }
+    if (tab === 'gallery') {
+      setHomeSubTab('gallery');
+      setHomeSubTabTrigger((n) => n + 1);
+      setActiveTab('home');
+      return;
+    }
+    if (tab === 'association') {
+      setHomeSubTab('association');
+      setHomeSubTabTrigger((n) => n + 1);
+      setActiveTab('home');
+      return;
+    }
+    if (tab === 'profile') {
+      setMembersSubTab('profile');
+      setMembersSubTabTrigger((n) => n + 1);
+      setActiveTab('members');
+      return;
+    }
+    if (tab === 'reports') {
+      setKasseSubTab('reports');
+      setKasseSubTabTrigger((n) => n + 1);
+      setActiveTab('kasse');
+      return;
+    }
+    setActiveTab(tab);
+  }, []);
+
   const excelTabs: ExcelTabItem[] = useMemo(() => {
+    const allowedTop: NavTab[] = ['home', 'vorstand', 'members', 'kasse', 'revisions', 'access'];
     const labelMap: Record<NavTab, ExcelTabItem> = {
       home: { key: 'home', label: t.navHome },
       board: { key: 'board', label: t.navBoard },
@@ -2973,7 +3088,11 @@ export default function App() {
         key: 'gallery',
         label: lang === 'de' ? 'Galerie' : lang === 'ar' ? 'المعرض' : 'Resim Galerisi',
       },
-      members: { key: 'members', label: t.navMembers, locked: !canViewPage('members') },
+      members: {
+        key: 'members',
+        label: t.navMembers,
+        locked: !canViewPage('members') && !user,
+      },
       kasse: { key: 'kasse', label: t.navKasse, locked: !canViewPage('kasse') },
       reports: { key: 'reports', label: t.navReports, locked: !canViewPage('reports') },
       association: { key: 'association', label: t.navAssociation },
@@ -2992,9 +3111,9 @@ export default function App() {
     };
 
     const visibleKeys = layoutOrder.tabOrder.filter((k) => {
+      if (!allowedTop.includes(k)) return false;
       if (k === 'access') return isSuperAdmin || isDesignatedApprover;
       if (k === 'revisions') return isSuperAdmin || isDesignatedApprover;
-      if (k === 'profile') return Boolean(user);
       return true;
     });
     return visibleKeys.map((k) => labelMap[k]).filter(Boolean);
@@ -3042,74 +3161,119 @@ export default function App() {
         </div>
       ) : null;
 
-    switch (activeTab) {
+    const ownMember = user?.email
+      ? members.find((m) => (m.email || '').trim().toLowerCase() === user.email!.toLowerCase()) || null
+      : null;
+
+    const handleUpdateOwnPhoto = async (memberId: string | null, dataUrl: string | null) => {
+      if (!user) return;
+      // 1. Always update reactive state + local storage immediately so UI updates instantly
+      setOwnLocalPhoto(dataUrl);
+      try {
+        if (dataUrl) localStorage.setItem(`ditib_own_photo_${user.uid}`, dataUrl);
+        else localStorage.removeItem(`ditib_own_photo_${user.uid}`);
+      } catch {
+        // ignore quota errors
+      }
+      // 2. Sync to memberPhotos collection so it also shows in MembersPage member list
+      if (memberId) {
+        if (dataUrl) {
+          setMemberPhotos((prev) => ({ ...prev, [memberId]: dataUrl }));
+          try {
+            await setDoc(doc(db, 'memberPhotos', memberId), {
+              memberId,
+              dataUrl,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (err) {
+            console.warn('Could not sync profile photo to Firestore:', err);
+          }
+        } else {
+          setMemberPhotos((prev) => {
+            const next = { ...prev };
+            delete next[memberId];
+            return next;
+          });
+          try {
+            await deleteDoc(doc(db, 'memberPhotos', memberId));
+          } catch {
+            // ignore
+          }
+        }
+      }
+      showToast(dataUrl ? t.savedToast : t.deletedToast, dataUrl ? 'success' : 'info');
+    };
+
+    const effectiveTab: NavTab =
+      activeTab === 'board' || activeTab === 'qibla' || activeTab === 'gallery' || activeTab === 'association'
+        ? 'home'
+        : activeTab === 'profile'
+        ? 'members'
+        : activeTab === 'reports'
+        ? 'kasse'
+        : activeTab;
+
+    const renderHome = (initialSub: HomeSubTab = homeSubTab) => (
+      <HomePage
+        t={t}
+        lang={lang}
+        config={publicConfig}
+        privateConfig={privateConfig}
+        livePrayerTimes={livePrayerTimes}
+        prayerSource={prayerSource}
+        hijriDate={hijriDate}
+        religiousDays={religiousDays}
+        announcements={announcements}
+        events={events}
+        galleryPhotos={galleryPhotos}
+        syncLogs={syncLogs}
+        githubStatus={githubStatus}
+        themeMap={themeMap}
+        canEdit={canEditPage('home')}
+        canEditBoard={canEditPage('board')}
+        canEditAssociation={canEditPage('association')}
+        canEditGallery={canEditPage('gallery')}
+        heroMedia={heroMedia}
+        onChangeHeroMedia={handleChangeHeroMedia}
+        onNavigate={navigateTo}
+        onSaveAnnouncement={handleSaveAnnouncement}
+        onDeleteAnnouncement={handleDeleteAnnouncement}
+        onTogglePin={handleTogglePin}
+        onSavePublicConfig={handleSavePublicConfig}
+        onSavePrivateConfig={handleSavePrivateConfig}
+        onSaveEvent={handleSaveEvent}
+        onDeleteEvent={handleDeleteEvent}
+        onDownloadJsonBackup={handleDownloadJsonBackup}
+        onSeedPublicSamples={handleSeedPublicSamples}
+        onSaveGalleryPhotos={handleSaveGalleryPhotos}
+        initialSubTab={initialSub}
+        subTabTrigger={homeSubTabTrigger}
+        subTabColors={subTabColors}
+        onChangeSubTabColor={handleChangeSubTabColor}
+        canEditColors={isSuperAdmin || isManagerOrAbove}
+      />
+    );
+
+    switch (effectiveTab) {
       case 'home':
-        return (
-          <HomePage
-            t={t}
-            lang={lang}
-            config={publicConfig}
-            livePrayerTimes={livePrayerTimes}
-            prayerSource={prayerSource}
-            hijriDate={hijriDate}
-            religiousDays={religiousDays}
-            announcements={announcements}
-            events={events}
-            themeMap={themeMap}
-            canEdit={canEditPage('home')}
-            heroMedia={heroMedia}
-            onChangeHeroMedia={handleChangeHeroMedia}
-            onNavigate={setActiveTab}
-          />
-        );
-      case 'board':
-        return (
-          <BoardPage
-            t={t}
-            lang={lang}
-            announcements={announcements}
-            religiousDays={religiousDays}
-            isAdmin={canEditPage('board')}
-            onSaveAnnouncement={handleSaveAnnouncement}
-            onDeleteAnnouncement={handleDeleteAnnouncement}
-            onTogglePin={handleTogglePin}
-          />
-        );
-      case 'qibla':
-        return (
-          <QiblaPage
-            t={t}
-            lang={lang}
-            prayerTimes={livePrayerTimes}
-            prayerSource={prayerSource}
-            hijriDate={hijriDate}
-            religiousDays={religiousDays}
-          />
-        );
+        return renderHome(homeSubTab);
       case 'vorstand':
         return (
           <CommitteesPage
             lang={lang}
             members={committees}
+            allMembers={members}
+            memberPhotos={memberPhotos}
             canEdit={canEditPage('vorstand')}
             groupOrder={layoutOrder.committeeOrder}
             onChange={handleSaveCommittees}
-          />
-        );
-      case 'gallery':
-        return (
-          <GalleryPage
-            lang={lang}
-            photos={galleryPhotos}
-            canEdit={canEditPage('gallery')}
-            onChange={handleSaveGalleryPhotos}
           />
         );
       case 'members':
         if (!authReady) {
           return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
         }
-        if (!canViewPage('members')) {
+        if (!canViewPage('members') && !user) {
           return (
             <BoardLoginCard
               t={t}
@@ -3121,7 +3285,7 @@ export default function App() {
         }
         return (
           <>
-            {readOnlyMemberBanner}
+            {canViewPage('members') ? readOnlyMemberBanner : null}
             <MembersPage
               t={t}
               lang={lang}
@@ -3141,8 +3305,21 @@ export default function App() {
               onTogglePaymentMethod={handleTogglePaymentMethod}
               onJumpToTaxPdf={(memberId) => {
                 setTaxPreselectMemberId(memberId);
-                setActiveTab('reports');
+                setKasseSubTab('reports');
+                setKasseSubTabTrigger((n) => n + 1);
+                setActiveTab('kasse');
               }}
+              canViewList={canViewPage('members')}
+              initialSubTab={membersSubTab}
+              profileSubTabTrigger={membersSubTabTrigger}
+              user={user}
+              ownMember={ownMember}
+              ownPhotoUrl={(ownMember ? memberPhotos[ownMember.id] : null) || ownLocalPhoto}
+              onUpdateOwnPhoto={handleUpdateOwnPhoto}
+              onOpenLogin={() => setLoginModalOpen(true)}
+              subTabColors={subTabColors}
+              onChangeSubTabColor={handleChangeSubTabColor}
+              canEditColors={isSuperAdmin || isManagerOrAbove}
             />
           </>
         );
@@ -3150,7 +3327,7 @@ export default function App() {
         if (!authReady) {
           return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
         }
-        if (!canViewPage('kasse')) {
+        if (!canViewPage('kasse') && !canViewPage('reports')) {
           return (
             <BoardLoginCard
               t={t}
@@ -3171,6 +3348,7 @@ export default function App() {
               onChangeYear={setYear}
               onAddYear={handleAddYear}
               members={members}
+              yearPayments={yearPayments}
               transactions={transactions}
               receipts={receipts}
               publicConfig={publicConfig}
@@ -3179,116 +3357,15 @@ export default function App() {
               onDeleteTransaction={handleDeleteTransaction}
               onSaveReceipt={handleSaveReceipt}
               subTabOrder={layoutOrder.kasseSubOrder}
-            />
-          </>
-        );
-      case 'reports':
-        if (!authReady) {
-          return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
-        }
-        if (!canViewPage('reports')) {
-          return (
-            <BoardLoginCard
-              t={t}
-              user={user}
-              onOpenLogin={() => setLoginModalOpen(true)}
-              onSignOut={handleSignOut}
-            />
-          );
-        }
-        return (
-          <>
-            {readOnlyMemberBanner}
-            <ReportsPage
-              t={t}
-              lang={lang}
-              year={year}
-              years={years}
-              onChangeYear={setYear}
-              onAddYear={handleAddYear}
-              members={members}
-              yearPayments={yearPayments}
-              transactions={transactions}
-              receipts={receipts}
-              publicConfig={publicConfig}
-              privateConfig={privateConfig}
+              initialSubTab={kasseSubTab}
+              subTabTrigger={kasseSubTabTrigger}
               preselectedMemberId={taxPreselectMemberId}
+              subTabColors={subTabColors}
+              onChangeSubTabColor={handleChangeSubTabColor}
+              canEditColors={isSuperAdmin || isTreasurerOrAbove || isManagerOrAbove}
             />
           </>
         );
-      case 'association':
-        return (
-          <AssociationPage
-            t={t}
-            lang={lang}
-            isAdmin={canEditPage('association')}
-            publicConfig={publicConfig}
-            privateConfig={privateConfig}
-            events={events}
-            syncLogs={syncLogs}
-            githubStatus={githubStatus}
-            onSavePublicConfig={handleSavePublicConfig}
-            onSavePrivateConfig={handleSavePrivateConfig}
-            onSaveEvent={handleSaveEvent}
-            onDeleteEvent={handleDeleteEvent}
-            onDownloadJsonBackup={handleDownloadJsonBackup}
-            onSeedPublicSamples={handleSeedPublicSamples}
-          />
-        );
-      case 'profile': {
-        const ownMember = user?.email
-          ? members.find((m) => (m.email || '').trim().toLowerCase() === user.email!.toLowerCase()) || null
-          : null;
-        const ownLocalPhoto = (() => {
-          try {
-            return user ? localStorage.getItem(`ditib_own_photo_${user.uid}`) : null;
-          } catch {
-            return null;
-          }
-        })();
-        return (
-          <MemberProfilePage
-            lang={lang}
-            year={year}
-            user={user}
-            member={ownMember}
-            photoDataUrl={(ownMember ? memberPhotos[ownMember.id] : null) || ownLocalPhoto}
-            yearPayment={ownMember ? yearPayments[ownMember.id] : undefined}
-            onOpenLogin={() => setLoginModalOpen(true)}
-            onUpdateOwnPhoto={async (memberId, dataUrl) => {
-              if (!user) return;
-              try {
-                if (dataUrl) localStorage.setItem(`ditib_own_photo_${user.uid}`, dataUrl);
-                else localStorage.removeItem(`ditib_own_photo_${user.uid}`);
-              } catch {
-                // ignore quota errors
-              }
-              if (memberId && isManagerOrAbove) {
-                if (dataUrl) {
-                  await setDoc(doc(db, 'memberPhotos', memberId), {
-                    memberId,
-                    dataUrl,
-                    updatedAt: serverTimestamp(),
-                  });
-                  setMemberPhotos((prev) => ({ ...prev, [memberId]: dataUrl }));
-                } else {
-                  try {
-                    await deleteDoc(doc(db, 'memberPhotos', memberId));
-                  } catch {
-                    // ignore
-                  }
-                  setMemberPhotos((prev) => {
-                    const next = { ...prev };
-                    delete next[memberId];
-                    return next;
-                  });
-                }
-              }
-              showToast(dataUrl ? t.savedToast : t.deletedToast, dataUrl ? 'success' : 'info');
-            }}
-          />
-        );
-      }
       case 'revisions':
         if (!isSuperAdmin && !isDesignatedApprover) {
           return (
@@ -3454,14 +3531,17 @@ export default function App() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4">
-            <button type="button" onClick={() => setActiveTab('home')} className="hover:text-[#14181F] cursor-pointer">
+            <button type="button" onClick={() => navigateTo('home')} className="hover:text-[#14181F] cursor-pointer">
               {t.navHome}
             </button>
-            <button type="button" onClick={() => setActiveTab('qibla')} className="hover:text-[#14181F] cursor-pointer">
-              {lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble'}
+            <button type="button" onClick={() => navigateTo('qibla')} className="hover:text-[#14181F] cursor-pointer">
+              {lang === 'de' ? 'Gebetszeiten & Qibla' : lang === 'ar' ? 'أوقات الصلاة والقبلة' : 'Namaz Vakitleri & Kıble'}
             </button>
-            <button type="button" onClick={() => setActiveTab('board')} className="hover:text-[#14181F] cursor-pointer">
+            <button type="button" onClick={() => navigateTo('board')} className="hover:text-[#14181F] cursor-pointer">
               {t.navBoard}
+            </button>
+            <button type="button" onClick={() => navigateTo('gallery')} className="hover:text-[#14181F] cursor-pointer">
+              {lang === 'de' ? 'Galerie' : lang === 'ar' ? 'المعرض' : 'Resim Galerisi'}
             </button>
             <button
               type="button"
@@ -3530,7 +3610,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`no-print fixed bottom-20 md:bottom-5 end-5 z-50 max-w-md rounded-xl border px-4 py-3 shadow-sm flex items-start gap-2.5 text-sm ${
+          className={`no-print fixed bottom-20 md:bottom-5 inset-x-3 sm:inset-x-auto sm:end-5 z-50 sm:max-w-md rounded-xl border px-4 py-3 shadow-sm flex items-start gap-2.5 text-sm ${
             toast.tone === 'success'
               ? 'bg-white border-[#15803D]/50 text-[#14181F]'
               : toast.tone === 'error'

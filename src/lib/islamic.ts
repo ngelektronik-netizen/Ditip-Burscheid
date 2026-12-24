@@ -343,6 +343,41 @@ export function getUpcomingReligiousDays(daysAhead = 370): ReligiousDayItem[] {
   return results.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/**
+ * Computes Islamic religious days & nights (Dini Gün ve Geceler) for a specific Gregorian year.
+ */
+export function getReligiousDaysForYear(year: number): ReligiousDayItem[] {
+  const results: ReligiousDayItem[] = [];
+  const start = new Date(year, 0, 1, 12, 0, 0);
+  const end = new Date(year, 11, 31, 12, 0, 0);
+  const seen = new Set<string>();
+
+  for (let d = new Date(start); d <= end; d = new Date(d.getTime() + 86400000)) {
+    const h = getHijriParts(d);
+    if (!h) continue;
+    const rule = HIJRI_RULES.find((r) => r.month === h.month && r.day === h.day);
+    if (!rule) continue;
+    const uniqueKey = `${rule.key}_${h.year}`;
+    if (seen.has(uniqueKey)) continue;
+    seen.add(uniqueKey);
+
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate(),
+    ).padStart(2, '0')}`;
+
+    results.push({
+      id: `rel_${uniqueKey}`,
+      date: iso,
+      hijriLabel: `${rule.hijriLabel} ${h.year}`,
+      title: rule.title,
+      description: rule.description,
+      type: rule.type,
+    });
+  }
+
+  return results.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export function getDaysRemaining(isoDate: string): number {
   const now = new Date();
   now.setHours(0, 0, 0, 0);
