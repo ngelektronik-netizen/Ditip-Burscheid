@@ -18,6 +18,7 @@ import { CheckCircle2, Info, X } from 'lucide-react';
 import { BoardLoginCard } from './components/BoardLoginCard';
 import type { ImportedMemberDraft } from './components/ExcelImportModal';
 import { ExcelTabBar, type ExcelTabItem } from './components/ExcelTabBar';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { PaletteDrawer } from './components/PaletteDrawer';
 import { RoleLoginModal } from './components/RoleLoginModal';
 import { TopBar } from './components/TopBar';
@@ -31,9 +32,11 @@ import {
   OperationType,
   registerWithEmail,
   resendVerificationEmail,
+  consumeGoogleRedirectResult,
   sendResetPasswordEmail,
   signInWithEmail,
   signInWithGoogle,
+  signInWithGoogleRedirect,
   signOutUser,
   testConnection,
 } from './lib/firebase';
@@ -71,7 +74,12 @@ import {
   CommitteesPage,
   loadCommittees,
 } from './pages/CommitteesPage';
-import { HomePage } from './pages/HomePage';
+import {
+  GALLERY_STORAGE_KEY,
+  GalleryPage,
+  loadGalleryPhotos,
+} from './pages/GalleryPage';
+import { HomePage, type HomeHeroMedia } from './pages/HomePage';
 import { KassePage } from './pages/KassePage';
 import { MembersPage } from './pages/MembersPage';
 import { QiblaPage } from './pages/QiblaPage';
@@ -84,6 +92,7 @@ import type {
   CashTransaction,
   CommitteeMember,
   CommunityEvent,
+  GalleryPhoto,
   GitHubSyncStatus,
   Language,
   Member,
@@ -175,6 +184,21 @@ export default function App() {
   const [committees, setCommittees] = useState<CommitteeMember[]>(() =>
     loadCommittees(lang, DEFAULT_PRIVATE_CONFIG.vorsitzenderName),
   );
+  const [heroMedia, setHeroMedia] = useState<HomeHeroMedia | null>(() => {
+    try {
+      const raw = localStorage.getItem('ditib_home_hero_media_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as HomeHeroMedia;
+        if (parsed && typeof parsed.dataUrl === 'string' && parsed.dataUrl) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore corrupt storage
+    }
+    return null;
+  });
+  const [galleryPhotos, setGalleryPhotos] = useState<GalleryPhoto[]>(() => loadGalleryPhotos());
   const [members, setMembers] = useState<Member[]>([]);
   const [memberPhotos, setMemberPhotos] = useState<Record<string, string>>({});
   const [yearPayments, setYearPayments] = useState<Record<string, MemberYearPayment>>({});
@@ -207,6 +231,7 @@ export default function App() {
         page === 'board' ||
         page === 'qibla' ||
         page === 'vorstand' ||
+        page === 'gallery' ||
         page === 'association'
       ) {
         return true;
@@ -244,6 +269,49 @@ export default function App() {
       showToast(t.savedToast);
     },
     [showToast, t.savedToast],
+  );
+
+  const handleChangeHeroMedia = useCallback(
+    (next: HomeHeroMedia | null) => {
+      try {
+        if (next) localStorage.setItem('ditib_home_hero_media_v1', JSON.stringify(next));
+        else localStorage.removeItem('ditib_home_hero_media_v1');
+        setHeroMedia(next);
+      } catch {
+        showToast(
+          lang === 'de'
+            ? 'Bild konnte lokal nicht gespeichert werden (Speicher voll).'
+            : lang === 'ar'
+            ? 'تعذر حفظ الصورة محلياً.'
+            : 'Resim boyutu çok büyük olduğu için kaydedilemedi.',
+          'error',
+        );
+        return;
+      }
+      if (!next) showToast(t.deletedToast, 'info');
+    },
+    [lang, showToast, t.deletedToast],
+  );
+
+  const handleSaveGalleryPhotos = useCallback(
+    (next: GalleryPhoto[]) => {
+      try {
+        localStorage.setItem(GALLERY_STORAGE_KEY, JSON.stringify(next));
+        setGalleryPhotos(next);
+        setHasUnsavedChanges(true);
+        showToast(t.savedToast);
+      } catch {
+        showToast(
+          lang === 'de'
+            ? 'Speicher voll: Bitte weniger oder kleinere Bilder wählen.'
+            : lang === 'ar'
+            ? 'المساحة ممتلئة: يرجى اختيار صور أصغر.'
+            : 'Tarayıcı depolama alanı doldu: lütfen daha az veya daha küçük resim yükleyin.',
+          'error',
+        );
+      }
+    },
+    [lang, showToast, t.savedToast],
   );
 
   // Language + RTL wiring
@@ -358,9 +426,14 @@ export default function App() {
       const cfgSnap = await getDoc(doc(db, 'publicConfig', 'main'));
       if (cfgSnap.exists()) {
         const d = cfgSnap.data() as PublicConfig;
+        const normalizedLegalName =
+          d.legalName && /DITIB\s*[–—-]\s*Türkisch/i.test(d.legalName)
+            ? 'DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V.'
+            : d.legalName || DEFAULT_PUBLIC_CONFIG.legalName;
         setPublicConfig({
           ...DEFAULT_PUBLIC_CONFIG,
           ...d,
+          legalName: normalizedLegalName,
           prayerTimes: { ...DEFAULT_PUBLIC_CONFIG.prayerTimes, ...(d.prayerTimes || {}) },
         });
       }
@@ -632,6 +705,13 @@ export default function App() {
     },
     privateConfig: isStaff ? { ...privateConfig, updatedAt: undefined } : undefined,
     committees,
+    galleryMeta: galleryPhotos.map(({ id, title, category, date, caption }) => ({
+      id,
+      title,
+      category,
+      date,
+      caption,
+    })),
     announcements: announcements.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
     events: events.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
     members: members.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
@@ -718,11 +798,35 @@ export default function App() {
     }
   };
 
+  // Handle Google sign-in redirect result (important for mobile browsers)
+  useEffect(() => {
+    consumeGoogleRedirectResult()
+      .then(async (redirectUser) => {
+        if (!redirectUser) return;
+        setUser(redirectUser);
+        await resolveUserRole(redirectUser);
+        if (isOwnerAdminEmail(redirectUser.email)) {
+          setLoginModalOpen(false);
+          showToast('Entwickler / Admin girişi başarılı.');
+        } else {
+          showToast('Google girişi başarılı.');
+        }
+      })
+      .catch((err) => {
+        setAuthError(friendlyAuthError(err));
+        setLoginModalOpen(true);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Auth actions
   const friendlyAuthError = (err: unknown): string => {
     const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('unauthorized-domain')) {
+      return 'Bu alan adı Firebase Console → Authentication → Settings → Authorized domains listesine eklenmeli.';
+    }
     if (msg.includes('popup')) {
-      return 'Google giriş penceresi tarayıcı tarafından engellendi. Lütfen popup izni verip tekrar deneyin.';
+      return 'Telefonda Google giriş penceresi engellendi. Alttaki "Yönlendirme ile giriş yap" bağlantısını deneyin.';
     }
     if (msg.includes('operation-not-allowed')) {
       return 'E-Posta/Parola girişi Firebase Console içinde henüz etkinleştirilmemiş (Authentication → Sign-in method → Email/Password → Enable).';
@@ -746,11 +850,21 @@ export default function App() {
     setAuthError(null);
     try {
       const signedInUser = await signInWithGoogle(rememberMe);
+      if (!signedInUser) return; // Redirect flow initiated
       await resolveUserRole(signedInUser);
       if (isOwnerAdminEmail(signedInUser.email)) {
         setLoginModalOpen(false);
         showToast('Entwickler / Admin girişi başarılı.');
       }
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async (rememberMe = true) => {
+    setAuthError(null);
+    try {
+      await signInWithGoogleRedirect(rememberMe);
     } catch (err) {
       setAuthError(friendlyAuthError(err));
     }
@@ -1501,6 +1615,10 @@ export default function App() {
         key: 'vorstand',
         label: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'الإدارة' : 'Yönetim',
       },
+      {
+        key: 'gallery',
+        label: lang === 'de' ? 'Galerie' : lang === 'ar' ? 'المعرض' : 'Resim Galerisi',
+      },
       { key: 'members', label: t.navMembers, locked: !canViewPage('members') },
       { key: 'kasse', label: t.navKasse, locked: !canViewPage('kasse') },
       { key: 'reports', label: t.navReports, locked: !canViewPage('reports') },
@@ -1571,6 +1689,9 @@ export default function App() {
             announcements={announcements}
             events={events}
             themeMap={themeMap}
+            canEdit={isManagerOrAbove}
+            heroMedia={heroMedia}
+            onChangeHeroMedia={handleChangeHeroMedia}
             onNavigate={setActiveTab}
           />
         );
@@ -1605,6 +1726,15 @@ export default function App() {
             members={committees}
             canEdit={isManagerOrAbove}
             onChange={handleSaveCommittees}
+          />
+        );
+      case 'gallery':
+        return (
+          <GalleryPage
+            lang={lang}
+            photos={galleryPhotos}
+            canEdit={isManagerOrAbove}
+            onChange={handleSaveGalleryPhotos}
           />
         );
       case 'members':
@@ -1801,7 +1931,7 @@ export default function App() {
   })();
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#ECEFF3] text-[#14181F]">
+    <div className="min-h-screen flex flex-col bg-[#ECEFF3] text-[#14181F] pb-16 md:pb-0">
       {activeTabStyles && <style>{activeTabStyles}</style>}
       <TopBar
         t={t}
@@ -1907,6 +2037,7 @@ export default function App() {
           currentRole={currentRole}
           accessRequest={myAccessRequest}
           onGoogleSignIn={handleGoogleSignIn}
+          onGoogleRedirectSignIn={handleGoogleRedirectSignIn}
           onEmailSignIn={handleEmailSignIn}
           onEmailRegister={handleEmailRegister}
           onPasswordReset={handlePasswordReset}
@@ -1919,10 +2050,19 @@ export default function App() {
         />
       )}
 
+      {/* Fixed Mobile Bottom Navigation Bar */}
+      <MobileBottomNav
+        lang={lang}
+        activeTab={activeTab}
+        isSignedIn={Boolean(user)}
+        onSelectTab={setActiveTab}
+        onOpenLogin={() => setLoginModalOpen(true)}
+      />
+
       {toast && (
         <div
           role="status"
-          className={`no-print fixed bottom-5 end-5 z-50 max-w-md rounded-xl border px-4 py-3 shadow-sm flex items-start gap-2.5 text-sm ${
+          className={`no-print fixed bottom-20 md:bottom-5 end-5 z-50 max-w-md rounded-xl border px-4 py-3 shadow-sm flex items-start gap-2.5 text-sm ${
             toast.tone === 'success'
               ? 'bg-white border-[#15803D]/50 text-[#14181F]'
               : toast.tone === 'error'

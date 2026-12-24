@@ -1,6 +1,6 @@
 export type Language = 'tr' | 'de' | 'ar';
 
-export type NavTab = 'home' | 'board' | 'qibla' | 'vorstand' | 'members' | 'kasse' | 'reports' | 'association' | 'access';
+export type NavTab = 'home' | 'board' | 'qibla' | 'vorstand' | 'gallery' | 'members' | 'kasse' | 'reports' | 'association' | 'access';
 
 export type CommitteeGroup = 'board' | 'audit' | 'advisory';
 
@@ -15,11 +15,20 @@ export interface CommitteeMember {
   photoDataUrl?: string;
 }
 
+export interface GalleryPhoto {
+  id: string;
+  title: string;
+  category: 'mosque' | 'event' | 'kermes' | 'youth' | 'community';
+  date: string;
+  caption?: string;
+  dataUrl: string;
+}
+
 export type AppRole = 'developer' | 'admin' | 'manager' | 'treasurer' | 'member' | 'guest';
 
 export type StaffRole = 'developer' | 'admin' | 'manager' | 'treasurer';
 
-export type PermissionPage = 'home' | 'board' | 'qibla' | 'vorstand' | 'members' | 'kasse' | 'reports' | 'association';
+export type PermissionPage = 'home' | 'board' | 'qibla' | 'vorstand' | 'gallery' | 'members' | 'kasse' | 'reports' | 'association';
 
 export interface AccessRequest {
   id: string;

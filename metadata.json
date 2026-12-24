@@ -1,6 +1,6 @@
 {
   "name": "Ditib Burscheid",
-  "description": "DITIB – Türkisch Islamischer Kultur Verein e. V. (Massiefen 1, 51399 Burscheid) için çok dilli dernek yönetimi, dijital pano, üye aidat takibi, kasa, makbuz PDF ve Finanzamt/Steuerberater raporlama uygulaması.",
+  "description": "DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V. (Massiefen 1, 51399 Burscheid) için çok dilli dernek yönetimi, dijital pano, üye aidat takibi, kasa, makbuz PDF ve Finanzamt/Steuerberater raporlama uygulaması.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

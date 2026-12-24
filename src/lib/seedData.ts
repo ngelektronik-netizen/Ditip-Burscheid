@@ -7,7 +7,7 @@ import type {
 
 export const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
   clubName: 'Ditib-Burscheid',
-  legalName: 'DITIB – Türkisch Islamischer Kultur Verein e. V.',
+  legalName: 'DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V.',
   street: 'Massiefen 1',
   postalCity: '51399 Burscheid',
   phone: '02174 63646',

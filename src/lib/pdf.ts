@@ -710,7 +710,7 @@ export async function generateBeitragCertificatePdf(
   doc.setFontSize(14.5);
   doc.setTextColor(navyR, navyG, navyB);
   const orgLines = doc.splitTextToSize(
-    pdfSafe(publicConfig.legalName || 'DITIB - Tuerkisch Islamischer Kultur Verein e. V.'),
+    pdfSafe(publicConfig.legalName || 'DITIB-Burscheid Tuerkisch Islamischer Kultur Verein e. V.'),
     headerTextW,
   ) as string[];
   doc.text(orgLines, headerTextCenterX, orgLines.length > 1 ? 24 : 28, { align: 'center' });

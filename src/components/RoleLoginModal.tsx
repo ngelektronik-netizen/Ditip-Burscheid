@@ -24,6 +24,7 @@ interface RoleLoginModalProps {
   currentRole: AppRole;
   accessRequest: AccessRequest | null;
   onGoogleSignIn: (selectedPortalRole: string, rememberMe: boolean) => Promise<void>;
+  onGoogleRedirectSignIn?: (rememberMe: boolean) => Promise<void>;
   onEmailSignIn: (email: string, password: string, rememberMe: boolean) => Promise<void>;
   onEmailRegister: (email: string, password: string, displayName: string, rememberMe: boolean) => Promise<void>;
   onPasswordReset: (email: string) => Promise<boolean>;
@@ -104,6 +105,7 @@ export function RoleLoginModal({
   currentRole,
   accessRequest,
   onGoogleSignIn,
+  onGoogleRedirectSignIn,
   onEmailSignIn,
   onEmailRegister,
   onPasswordReset,
@@ -497,6 +499,36 @@ export function RoleLoginModal({
                     <span>Google</span>
                   </button>
                 </div>
+
+                {onGoogleRedirectSignIn && (
+                  <p className="text-[11px] text-[#525B68] text-center pt-1">
+                    {lang === 'de'
+                      ? 'Probleme mit Google am Handy? '
+                      : lang === 'ar'
+                      ? 'هل تواجه مشكلة في دخول Google على الهاتف؟ '
+                      : 'Telefonda Google penceresi açılmıyorsa: '}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setLocalMsg(null);
+                        setBusy(true);
+                        try {
+                          await onGoogleRedirectSignIn(rememberMe);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="font-semibold text-[#E3010B] hover:underline cursor-pointer"
+                    >
+                      {lang === 'de'
+                        ? 'Per Weiterleitung anmelden'
+                        : lang === 'ar'
+                        ? 'الدخول عبر إعادة التوجيه'
+                        : 'Yönlendirme ile giriş yap'}
+                    </button>
+                  </p>
+                )}
               </form>
             </div>
           ) : (

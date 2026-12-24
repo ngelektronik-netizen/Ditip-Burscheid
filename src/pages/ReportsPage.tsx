@@ -552,7 +552,7 @@ export function ReportsPage({
                 />
                 <div className="text-center flex-1">
                   <h2 className="text-lg sm:text-xl font-bold text-[#0B2D59] leading-tight tracking-tight">
-                    {publicConfig.legalName || 'DITIB – Türkisch Islamischer Kultur Verein e. V.'}
+                    {publicConfig.legalName || 'DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V.'}
                   </h2>
                   <p className="text-xs sm:text-sm text-[#14181F] mt-1.5">
                     {publicConfig.street || 'Massiefen 1'}, {publicConfig.postalCity || '51399 Burscheid'} · Telefon:{' '}

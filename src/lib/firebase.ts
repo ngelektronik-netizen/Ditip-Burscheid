@@ -4,12 +4,14 @@ import {
   browserSessionPersistence,
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -107,10 +109,41 @@ async function applyRememberPersistence(rememberMe: boolean): Promise<void> {
   );
 }
 
-export async function signInWithGoogle(rememberMe = true): Promise<User> {
+export async function signInWithGoogleRedirect(rememberMe = true): Promise<void> {
   await applyRememberPersistence(rememberMe);
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function consumeGoogleRedirectResult(): Promise<User | null> {
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user || null;
+  } catch (err) {
+    console.warn('Google redirect result error:', err);
+    throw err;
+  }
+}
+
+export async function signInWithGoogle(rememberMe = true): Promise<User | null> {
+  await applyRememberPersistence(rememberMe);
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    return cred.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : '';
+    const shouldRedirect =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported' ||
+      msg.includes('popup-blocked') ||
+      msg.includes('operation-not-supported-in-this-environment');
+    if (shouldRedirect) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signInWithEmail(
