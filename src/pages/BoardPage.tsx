@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Moon, Pencil, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { Bell, Moon, Pencil, Pin, Plus, Search, Trash2, X } from 'lucide-react';
 import type { Translations } from '../i18n';
 import { formatDateDisplay, todayIso } from '../lib/format';
 import { getDaysRemaining, type ReligiousDayItem } from '../lib/islamic';
@@ -14,6 +14,7 @@ interface BoardPageProps {
   onSaveAnnouncement: (
     data: Omit<Announcement, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
     editId?: string,
+    notifyMembers?: boolean,
   ) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
   onTogglePin: (item: Announcement) => Promise<void>;
@@ -42,7 +43,17 @@ export function BoardPage({
   const [date, setDate] = useState(todayIso());
   const [authorName, setAuthorName] = useState('Yönetim Kurulu');
   const [pinned, setPinned] = useState(false);
+  const [notifyMembers, setNotifyMembers] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [pushPerm, setPushPerm] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
+  );
+
+  const handleEnablePush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setPushPerm(perm);
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,6 +80,7 @@ export function BoardPage({
     setDate(todayIso());
     setAuthorName('Yönetim Kurulu');
     setPinned(false);
+    setNotifyMembers(true);
     setModalOpen(true);
   };
 
@@ -80,6 +92,7 @@ export function BoardPage({
     setDate(item.date);
     setAuthorName(item.authorName || '');
     setPinned(item.pinned);
+    setNotifyMembers(false);
     setModalOpen(true);
   };
 
@@ -98,6 +111,7 @@ export function BoardPage({
           authorName: authorName.trim(),
         },
         editing?.id,
+        notifyMembers,
       );
       setModalOpen(false);
     } finally {
@@ -114,16 +128,34 @@ export function BoardPage({
           </h1>
           <p className="text-sm text-[#525B68] mt-1">{t.boardSubtitle}</p>
         </div>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={openNew}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            {t.addAnnouncementBtn}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {pushPerm !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={handleEnablePush}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border cursor-pointer ${
+                pushPerm === 'granted'
+                  ? 'bg-[#F0FDF4] border-[#15803D]/35 text-[#15803D]'
+                  : 'bg-white border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6]'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {pushPerm === 'granted'
+                ? lang === 'de' ? 'Benachrichtigungen aktiv' : lang === 'ar' ? 'الإشعارات مفعلة' : 'Bildirimler Açık'
+                : lang === 'de' ? 'Push aktivieren' : lang === 'ar' ? 'تفعيل الإشعارات' : 'Bildirimleri Aç'}
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openNew}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              {t.addAnnouncementBtn}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Automatic Religious Days & Nights (Dini Gün ve Geceler) */}
@@ -379,6 +411,22 @@ export function BoardPage({
                   <span>{t.pinnedLabel}</span>
                 </label>
               </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-[#14181F] bg-[#FEF2F2]/70 border border-[#E3010B]/25 rounded-xl px-3.5 py-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={notifyMembers}
+                  onChange={(e) => setNotifyMembers(e.target.checked)}
+                  className="w-4 h-4 accent-[#E3010B]"
+                />
+                <Bell className="w-3.5 h-3.5 text-[#E3010B] shrink-0" />
+                <span>
+                  {lang === 'de'
+                    ? 'Automatisch per E-Mail & Push-Nachricht an alle Mitglieder senden'
+                    : lang === 'ar'
+                    ? 'إرسال إشعار وبريد إلكتروني تلقائياً لجميع الأعضاء'
+                    : 'Tüm üyelere otomatik E-Posta ve Bildirim (Push) olarak gönder'}
+                </span>
+              </label>
               <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E5E9]">
                 <button
                   type="button"

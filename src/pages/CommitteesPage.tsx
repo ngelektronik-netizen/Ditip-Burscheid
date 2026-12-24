@@ -219,6 +219,7 @@ interface CommitteesPageProps {
   lang: Language;
   members: CommitteeMember[];
   canEdit: boolean;
+  groupOrder?: CommitteeGroup[];
   onChange: (next: CommitteeMember[]) => void;
 }
 
@@ -303,7 +304,7 @@ const SECTION_META: Record<
   },
 };
 
-export function CommitteesPage({ lang, members, canEdit, onChange }: CommitteesPageProps) {
+export function CommitteesPage({ lang, members, canEdit, groupOrder, onChange }: CommitteesPageProps) {
   const [editing, setEditing] = useState<CommitteeMember | null>(null);
   const [isNew, setIsNew] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -368,7 +369,9 @@ export function CommitteesPage({ lang, members, canEdit, onChange }: CommitteesP
     onChange(members.filter((m) => m.id !== id));
   };
 
-  const groups: CommitteeGroup[] = ['board', 'audit', 'advisory'];
+  const groups: CommitteeGroup[] = groupOrder?.length
+    ? groupOrder
+    : ['board', 'audit', 'advisory'];
 
   return (
     <div className="space-y-8">

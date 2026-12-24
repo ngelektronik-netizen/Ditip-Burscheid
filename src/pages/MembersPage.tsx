@@ -105,6 +105,7 @@ export function MembersPage({
   const [biography, setBiography] = useState('');
   const [photoDraft, setPhotoDraft] = useState<string | null | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
+  const [idError, setIdError] = useState<string | null>(null);
   const [assigningIds, setAssigningIds] = useState(false);
 
   const missingIdCount = useMemo(
@@ -176,6 +177,7 @@ export function MembersPage({
     setPaymentMethod('cash');
     setBiography('');
     setPhotoDraft(null);
+    setIdError(null);
     setFormOpen(true);
   };
 
@@ -195,6 +197,7 @@ export function MembersPage({
     setPaymentMethod(m.paymentMethod);
     setBiography(m.biography || '');
     setPhotoDraft(memberPhotos[m.id] || null);
+    setIdError(null);
     setFormOpen(true);
   };
 
@@ -221,12 +224,29 @@ export function MembersPage({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName.trim()) return;
+    const normalizedNo = memberNo.trim().toUpperCase();
+    if (normalizedNo) {
+      const dup = members.find(
+        (m) => m.id !== editingMember?.id && (m.memberNo || '').trim().toUpperCase() === normalizedNo,
+      );
+      if (dup) {
+        setIdError(
+          lang === 'de'
+            ? `Die ID "${normalizedNo}" wird bereits von ${dup.fullName} verwendet. Bitte wählen Sie eine andere ID.`
+            : lang === 'ar'
+            ? `الرقم "${normalizedNo}" مستخدم بالفعل لعضو آخر.`
+            : `"${normalizedNo}" numarası zaten ${dup.fullName} adlı üyede kayıtlı. Lütfen benzersiz bir ID girin.`,
+        );
+        return;
+      }
+    }
+    setIdError(null);
     const feeNum = Number(monthlyFee.replace(',', '.'));
     setSubmitting(true);
     try {
       await onSaveMember(
         {
-          memberNo: memberNo.trim(),
+          memberNo: normalizedNo,
           fullName: fullName.trim(),
           phone: phone.trim(),
           address: address.trim(),
@@ -282,7 +302,7 @@ export function MembersPage({
             onAddYear={onAddYear}
             ariaLabel={t.fiscalYearLabel}
           />
-          {missingIdCount > 0 && (
+          {members.length > 0 && (
             <button
               type="button"
               disabled={assigningIds}
@@ -298,10 +318,16 @@ export function MembersPage({
             >
               <Hash className="w-3.5 h-3.5" />
               {lang === 'de'
-                ? `IDs vergeben (${missingIdCount})`
+                ? missingIdCount > 0
+                  ? `Alle IDs (E/K) ordnen (${missingIdCount})`
+                  : 'Alle IDs (E/K) angleichen'
                 : lang === 'ar'
-                ? `تعيين الأرقام (${missingIdCount})`
-                : `ID Ata (${missingIdCount})`}
+                ? missingIdCount > 0
+                  ? `توحيد الأرقام (${missingIdCount})`
+                  : 'توحيد الأرقام (E/K)'
+                : missingIdCount > 0
+                ? `ID Düzenle E/K (${missingIdCount})`
+                : 'Tüm ID’leri Düzenle (E/K)'}
             </button>
           )}
           <button
@@ -748,6 +774,11 @@ export function MembersPage({
               onSubmit={handleSubmit}
               className="p-6 space-y-5 flex-1 overflow-y-auto"
             >
+              {idError && (
+                <div className="rounded-xl bg-[#FEF2F2] border border-[#E3010B]/40 px-4 py-2.5 text-xs font-medium text-[#B80009]">
+                  {idError}
+                </div>
+              )}
               {/* Top-left Profile Photo + core identity */}
               <div className="flex flex-col sm:flex-row gap-5 items-start">
                 <div className="space-y-2 shrink-0">

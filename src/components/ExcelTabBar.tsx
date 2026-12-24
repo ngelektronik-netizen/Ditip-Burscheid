@@ -1,4 +1,4 @@
-import { Lock, Palette } from 'lucide-react';
+import { ListOrdered, Lock, Palette } from 'lucide-react';
 import type { AppThemeMap } from '../lib/theme';
 import { getAreaInlineStyle } from '../lib/theme';
 import type { NavTab } from '../types';
@@ -17,6 +17,7 @@ interface ExcelTabBarProps {
   onSelectTab: (tab: NavTab) => void;
   onTogglePalettePick: () => void;
   onPickTabForPalette: (tab: NavTab) => void;
+  onOpenOrderModal?: () => void;
 }
 
 export function ExcelTabBar({
@@ -27,6 +28,7 @@ export function ExcelTabBar({
   onSelectTab,
   onTogglePalettePick,
   onPickTabForPalette,
+  onOpenOrderModal,
 }: ExcelTabBarProps) {
   return (
     <div className="no-print bg-[#ECEFF3] border-b border-[#CFD5DE] pt-2.5">
@@ -91,8 +93,19 @@ export function ExcelTabBar({
           })}
         </div>
 
-        {/* Single Palette Button at the END of the Registerkarte row */}
-        <div className="shrink-0 pb-1.5 ps-2 border-s border-[#CFD5DE]/70">
+        {/* Order + Single Palette Button at the END of the Registerkarte row */}
+        <div className="shrink-0 pb-1.5 ps-2 border-s border-[#CFD5DE]/70 flex items-center gap-1.5">
+          {onOpenOrderModal && (
+            <button
+              type="button"
+              onClick={onOpenOrderModal}
+              title="Sayfa sırasını düzenle"
+              aria-label="Order pages"
+              className="w-9 h-9 rounded-full inline-flex items-center justify-center border bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B] transition-colors cursor-pointer"
+            >
+              <ListOrdered className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onTogglePalettePick}

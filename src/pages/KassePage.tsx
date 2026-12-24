@@ -16,6 +16,7 @@ import {
   type CashTransaction,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
+  type KasseSubTab,
   type Language,
   type Member,
   MONTH_KEYS,
@@ -26,14 +27,6 @@ import {
   type TransactionCategory,
   type TransactionType,
 } from '../types';
-
-type KasseSubTab =
-  | 'all'
-  | 'tea_house'
-  | 'contribution_bank'
-  | 'contribution_cash'
-  | 'donation'
-  | 'expenses';
 
 interface KassePageProps {
   t: Translations;
@@ -56,6 +49,7 @@ interface KassePageProps {
     imageDataUrl: string,
     fileName: string,
   ) => Promise<void>;
+  subTabOrder?: KasseSubTab[];
 }
 
 const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
@@ -100,6 +94,7 @@ export function KassePage({
   onAddTransaction,
   onDeleteTransaction,
   onSaveReceipt,
+  subTabOrder,
 }: KassePageProps) {
   const [subTab, setSubTab] = useState<KasseSubTab>('all');
   const [monthFilter, setMonthFilter] = useState<number | 'all'>('all');
@@ -466,14 +461,9 @@ export function KassePage({
     );
   };
 
-  const SUB_TABS: KasseSubTab[] = [
-    'all',
-    'tea_house',
-    'contribution_bank',
-    'contribution_cash',
-    'donation',
-    'expenses',
-  ];
+  const SUB_TABS: KasseSubTab[] = subTabOrder?.length
+    ? subTabOrder
+    : ['all', 'tea_house', 'contribution_bank', 'contribution_cash', 'donation', 'expenses'];
 
   return (
     <div className="space-y-5">

@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import {
   Check,
+  KeyRound,
   Shield,
   Trash2,
+  UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import type {
   AccessRequest,
   AdminUserRecord,
+  CustomUserPermission,
   Language,
+  PagePermissionMap,
   PermissionPage,
 } from '../types';
 
@@ -17,7 +21,15 @@ interface AccessControlPageProps {
   lang: Language;
   requests: AccessRequest[];
   admins: AdminUserRecord[];
-  onApproveRequest: (req: AccessRequest, allowedPages: PermissionPage[]) => Promise<void>;
+  customPermissions: Record<string, CustomUserPermission>;
+  onSaveCustomPermission: (email: string, next: CustomUserPermission) => void;
+  onDeleteCustomPermission: (email: string) => void;
+  onApproveRequest: (
+    req: AccessRequest,
+    allowedPages: PermissionPage[],
+    permMatrix: PagePermissionMap,
+    canApproveLogins: boolean,
+  ) => Promise<void>;
   onRejectRequest: (req: AccessRequest) => Promise<void>;
   onDeleteRequest: (uid: string) => Promise<void>;
   onSaveStaffAdmin: (
@@ -30,42 +42,127 @@ interface AccessControlPageProps {
 }
 
 const PAGES: Array<{ key: PermissionPage; label: Record<Language, string> }> = [
-  { key: 'home', label: { tr: 'Anasayfa', de: 'Start', ar: 'الرئيسية' } },
+  { key: 'home', label: { tr: 'Anasayfa', de: 'Startseite', ar: 'الرئيسية' } },
   { key: 'board', label: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'الإعلانات' } },
   { key: 'qibla', label: { tr: 'Kıble', de: 'Qibla', ar: 'القبلة' } },
+  { key: 'vorstand', label: { tr: 'Yönetim', de: 'Vorstand', ar: 'الإدارة' } },
+  { key: 'gallery', label: { tr: 'Resim Galerisi', de: 'Galerie', ar: 'المعرض' } },
   { key: 'members', label: { tr: 'Üyeler', de: 'Mitglieder', ar: 'الأعضاء' } },
   { key: 'kasse', label: { tr: 'Kasa', de: 'Kasse', ar: 'الصندوق' } },
   { key: 'reports', label: { tr: 'Mali Raporlar', de: 'Finanzamt', ar: 'الضرائب' } },
   { key: 'association', label: { tr: 'Dernek', de: 'Verein', ar: 'الجمعية' } },
+  { key: 'profile', label: { tr: 'Profilim', de: 'Mein Profil', ar: 'ملفي' } },
 ];
 
 export function AccessControlPage({
   lang,
   requests,
   admins,
+  customPermissions,
+  onSaveCustomPermission,
+  onDeleteCustomPermission,
   onApproveRequest,
   onRejectRequest,
   onDeleteRequest,
   onSaveStaffAdmin,
   onDeleteStaffAdmin,
 }: AccessControlPageProps) {
-  const [pageDrafts, setPageDrafts] = useState<Record<string, PermissionPage[]>>({});
+  const [matrixDrafts, setMatrixDrafts] = useState<Record<string, PagePermissionMap>>({});
+  const [approverDrafts, setApproverDrafts] = useState<Record<string, boolean>>({});
+
+  // Custom email permission form (also used to designate approvers!)
+  const [customEmail, setCustomEmail] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customCanApprove, setCustomCanApprove] = useState(true);
+
+  // Staff form
   const [staffUid, setStaffUid] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffName, setStaffName] = useState('');
   const [staffRole, setStaffRole] = useState<AdminUserRecord['role']>('manager');
 
-  const getDraftPages = (req: AccessRequest): PermissionPage[] => {
-    if (pageDrafts[req.uid]) return pageDrafts[req.uid];
-    if (req.allowedPages?.length > 0) return req.allowedPages;
-    if (req.requestedPages?.length) return req.requestedPages;
-    return ['board', 'qibla'];
+  const getReqMatrix = (req: AccessRequest): PagePermissionMap => {
+    const emailKey = req.email.trim().toLowerCase();
+    if (matrixDrafts[req.uid]) return matrixDrafts[req.uid];
+    if (customPermissions[emailKey]?.pages) return customPermissions[emailKey].pages;
+    const base: PagePermissionMap = {};
+    const initialList: PermissionPage[] =
+      req.allowedPages?.length > 0
+        ? req.allowedPages
+        : req.requestedPages?.length
+        ? req.requestedPages
+        : ['board', 'qibla', 'profile'];
+    for (const p of initialList) {
+      base[p] = { view: true, edit: p === 'profile' };
+    }
+    return base;
   };
 
-  const toggleDraftPage = (req: AccessRequest, page: PermissionPage) => {
-    const cur = getDraftPages(req);
-    const next = cur.includes(page) ? cur.filter((p) => p !== page) : [...cur, page];
-    setPageDrafts((prev) => ({ ...prev, [req.uid]: next }));
+  const getReqApproverFlag = (req: AccessRequest): boolean => {
+    if (req.uid in approverDrafts) return approverDrafts[req.uid];
+    const emailKey = req.email.trim().toLowerCase();
+    return Boolean(customPermissions[emailKey]?.canApproveLogins);
+  };
+
+  const toggleReqPerm = (
+    req: AccessRequest,
+    page: PermissionPage,
+    field: 'view' | 'edit',
+  ) => {
+    const cur = getReqMatrix(req);
+    const prev = cur[page] || { view: false, edit: false };
+    const nextVal = !prev[field];
+    const updated = {
+      view: field === 'edit' && nextVal ? true : field === 'view' ? nextVal : prev.view,
+      edit: field === 'view' && !nextVal ? false : field === 'edit' ? nextVal : prev.edit,
+    };
+    setMatrixDrafts((m) => ({
+      ...m,
+      [req.uid]: { ...cur, [page]: updated },
+    }));
+  };
+
+  const handleAddCustomEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    const key = customEmail.trim().toLowerCase();
+    if (!key) return;
+    const existing = customPermissions[key];
+    onSaveCustomPermission(key, {
+      email: key,
+      displayName: customName.trim() || existing?.displayName || key,
+      canApproveLogins: customCanApprove,
+      pages: existing?.pages || {
+        home: { view: true, edit: false },
+        board: { view: true, edit: customCanApprove },
+        qibla: { view: true, edit: false },
+        vorstand: { view: true, edit: false },
+        gallery: { view: true, edit: false },
+        profile: { view: true, edit: true },
+      },
+      updatedAt: new Date().toISOString(),
+    });
+    setCustomEmail('');
+    setCustomName('');
+  };
+
+  const handleToggleSavedPerm = (
+    emailKey: string,
+    page: PermissionPage,
+    field: 'view' | 'edit',
+  ) => {
+    const rec = customPermissions[emailKey];
+    if (!rec) return;
+    const prev = rec.pages[page] || { view: false, edit: false };
+    const nextVal = !prev[field];
+    const updated = {
+      view: field === 'edit' && nextVal ? true : field === 'view' ? nextVal : prev.view,
+      edit: field === 'view' && !nextVal ? false : field === 'edit' ? nextVal : prev.edit,
+    };
+    onSaveCustomPermission(emailKey, {
+      ...rec,
+      pages: { ...rec.pages, [page]: updated },
+      updatedAt: new Date().toISOString(),
+    });
   };
 
   const handleAddStaff = async (e: React.FormEvent) => {
@@ -77,22 +174,26 @@ export function AccessControlPage({
     setStaffName('');
   };
 
+  const savedPermList = Object.values(customPermissions).sort((a, b) =>
+    a.email.localeCompare(b.email),
+  );
+
   return (
     <div className="space-y-8">
       <div className="pb-4 border-b border-[#E2E5E9]">
         <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#14181F]">
           {lang === 'de'
-            ? 'Rollen & Mitglieder-Freigaben'
+            ? 'Rollen, Berechtigungen & Freigaben'
             : lang === 'ar'
-            ? 'الصلاحيات وموافقات الأعضاء'
-            : 'Roller & Üye Giriş Onayları'}
+            ? 'الصلاحيات التفصيلية وموافقات الأعضاء'
+            : 'Roller, Detaylı İzinler & Giriş Onayları'}
         </h1>
         <p className="text-sm text-[#525B68] mt-1">
           {lang === 'de'
-            ? 'Verwalten Sie Entwickler, Admin, Vorstand, Kassenwart sowie Lese-Freigaben für Mitglieder.'
+            ? 'Bestimmen Sie für jedes Mitglied exakt, welche Seiten es sehen und bearbeiten darf sowie wer Anfragen freigeben kann.'
             : lang === 'ar'
-            ? 'إدارة صلاحيات المطوّر والمدير ومجلس الإدارة وأمين الصندوق وطلبات الأعضاء.'
-            : 'Geliştirici, yönetici, kasa sorumlusu rollerini ve üye giriş taleplerini yönetin.'}
+            ? 'حدد لكل عضو الصفحات التي يمكنه مشاهدتها أو تعديلها ومن يحق له الموافقة على الطلبات.'
+            : 'Her üyenin hangi sayfalarda görüntüleme ve düzenleme yapabileceğini ve giriş onaylarını sizinle birlikte kimlerin verebileceğini belirleyin.'}
         </p>
       </div>
 
@@ -106,21 +207,28 @@ export function AccessControlPage({
               ? 'طلبات دخول الأعضاء'
               : 'Üye Giriş Talepleri'}
           </h2>
-          <span className="font-mono text-xs text-[#525B68] tabular-nums">{requests.length}</span>
+          <span className="font-mono text-xs text-[#525B68] tabular-nums">
+            {requests.filter((r) => r.status === 'pending').length} / {requests.length}
+          </span>
         </div>
 
         {requests.length === 0 ? (
           <p className="p-8 text-sm text-[#525B68] text-center">
             {lang === 'de'
               ? 'Keine offenen Zugangsanfragen vorhanden.'
+              : lang === 'ar'
+              ? 'لا توجد طلبات حالياً.'
               : 'Henüz bekleyen veya onaylanmış üye giriş talebi yok.'}
           </p>
         ) : (
           <div className="divide-y divide-[#E2E5E9]">
             {requests.map((req) => {
-              const draft = getDraftPages(req);
+              const matrix = getReqMatrix(req);
+              const canApproveFlag = getReqApproverFlag(req);
+              const allowedPages = PAGES.map((p) => p.key).filter((k) => matrix[k]?.view);
+
               return (
-                <div key={req.uid} className="p-5 space-y-3">
+                <div key={req.uid} className="p-5 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -134,21 +242,34 @@ export function AccessControlPage({
                               : 'text-[#B45309]'
                           }`}
                         >
-                          · {req.status.toUpperCase()}
+                          · {req.status === 'approved' ? (lang === 'de' ? 'Freigegeben' : 'Onaylı') : req.status === 'rejected' ? (lang === 'de' ? 'Abgelehnt' : 'Reddedildi') : (lang === 'de' ? 'Wartend' : 'Onay Bekliyor')}
                         </span>
                       </div>
-                      <p className="text-xs font-mono text-[#525B68]">{req.email}</p>
+                      <p className="text-xs font-mono text-[#525B68]" dir="ltr">{req.email}</p>
                       {req.note && <p className="text-xs text-[#525B68] mt-1">{req.note}</p>}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={canApproveFlag}
+                          onChange={(e) =>
+                            setApproverDrafts((prev) => ({ ...prev, [req.uid]: e.target.checked }))
+                          }
+                          className="accent-[#E3010B]"
+                        />
+                        <span>
+                          {lang === 'de' ? 'Darf Anfragen freigeben' : lang === 'ar' ? 'يحق له الموافقة' : 'Giriş Onayı Verebilir'}
+                        </span>
+                      </label>
                       <button
                         type="button"
-                        onClick={() => onApproveRequest(req, draft)}
+                        onClick={() => onApproveRequest(req, allowedPages, matrix, canApproveFlag)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        {lang === 'de' ? 'Freigeben' : 'Onayla'}
+                        {lang === 'de' ? 'Freigeben' : lang === 'ar' ? 'موافقة' : 'Onayla'}
                       </button>
                       <button
                         type="button"
@@ -156,7 +277,7 @@ export function AccessControlPage({
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] bg-[#FDF2F2] border border-[#E3010B]/30 rounded-xl cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
-                        {lang === 'de' ? 'Ablehnen' : 'Reddet'}
+                        {lang === 'de' ? 'Ablehnen' : lang === 'ar' ? 'رفض' : 'Reddet'}
                       </button>
                       <button
                         type="button"
@@ -168,26 +289,43 @@ export function AccessControlPage({
                     </div>
                   </div>
 
-                  {/* Per-page read-only permission toggles */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-[11px] text-[#525B68] me-1">
-                      {lang === 'de' ? 'Sichtbare Seiten (Nur-Lesen):' : 'Görüntüleme izinli sayfalar:'}
-                    </span>
+                  {/* Per-page View + Edit permission grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                     {PAGES.map((p) => {
-                      const active = draft.includes(p.key);
+                      const state = matrix[p.key] || { view: false, edit: false };
                       return (
-                        <button
+                        <div
                           key={p.key}
-                          type="button"
-                          onClick={() => toggleDraftPage(req, p.key)}
-                          className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#14181F] text-white border-[#14181F]'
-                              : 'bg-[#F8F9FA] text-[#525B68] border-[#E2E5E9]'
+                          className={`p-2.5 rounded-xl border text-xs space-y-1.5 ${
+                            state.edit
+                              ? 'bg-[#FEF2F2] border-[#E3010B]/40'
+                              : state.view
+                              ? 'bg-[#F0FDF4] border-[#15803D]/35'
+                              : 'bg-[#F8F9FA] border-[#E2E5E9]'
                           }`}
                         >
-                          {p.label[lang]}
-                        </button>
+                          <p className="font-semibold text-[#14181F] truncate">{p.label[lang]}</p>
+                          <div className="flex items-center gap-3 text-[11px]">
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={state.view}
+                                onChange={() => toggleReqPerm(req, p.key, 'view')}
+                                className="accent-[#15803D]"
+                              />
+                              <span>{lang === 'de' ? 'Lesen' : lang === 'ar' ? 'عرض' : 'Gör'}</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={state.edit}
+                                onChange={() => toggleReqPerm(req, p.key, 'edit')}
+                                className="accent-[#E3010B]"
+                              />
+                              <span>{lang === 'de' ? 'Ändern' : lang === 'ar' ? 'تعديل' : 'Düzenle'}</span>
+                            </label>
+                          </div>
+                        </div>
                       );
                     })}
                   </div>
@@ -198,12 +336,143 @@ export function AccessControlPage({
         )}
       </section>
 
+      {/* Designated Approvers & Custom Per-User Page Permissions */}
+      <section className="bg-white border border-[#E2E5E9] rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2 pb-3 border-b border-[#E2E5E9]">
+          <KeyRound className="w-4 h-4 text-[#E3010B]" />
+          <h2 className="text-base font-semibold text-[#14181F]">
+            {lang === 'de'
+              ? 'Freigabe-Berechtigte & Individuelle Seitenrechte'
+              : lang === 'ar'
+              ? 'المخولون بالموافقة والصلاحيات الفردية'
+              : 'Onay Yetkilileri & Üye Bazlı Düzenleme İzinleri'}
+          </h2>
+        </div>
+
+        <form onSubmit={handleAddCustomEmail} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+          <input
+            type="email"
+            required
+            placeholder="E-Mail"
+            value={customEmail}
+            onChange={(e) => setCustomEmail(e.target.value)}
+            dir="ltr"
+            className="px-3 py-2 text-xs rounded-xl border border-[#E2E5E9]"
+          />
+          <input
+            type="text"
+            placeholder={lang === 'de' ? 'Name (optional)' : lang === 'ar' ? 'الاسم (اختياري)' : 'Adı Soyadı (isteğe bağlı)'}
+            value={customName}
+            onChange={(e) => setCustomName(e.target.value)}
+            className="px-3 py-2 text-xs rounded-xl border border-[#E2E5E9]"
+          />
+          <label className="inline-flex items-center gap-2 px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={customCanApprove}
+              onChange={(e) => setCustomCanApprove(e.target.checked)}
+              className="accent-[#E3010B]"
+            />
+            <span>{lang === 'de' ? 'Login-Onay Yetkilisi' : lang === 'ar' ? 'مخول بالموافقة' : 'Giriş talebi onaylayabilir'}</span>
+          </label>
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            {lang === 'de' ? 'Hinzufügen' : lang === 'ar' ? 'إضافة' : 'Kişi Ekle'}
+          </button>
+        </form>
+
+        {savedPermList.length > 0 && (
+          <div className="space-y-3">
+            {savedPermList.map((rec) => (
+              <div key={rec.email} className="border border-[#E2E5E9] rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-[#14181F]">
+                      {rec.displayName || rec.email}{' '}
+                      <span className="font-mono text-xs font-normal text-[#525B68]" dir="ltr">
+                        ({rec.email})
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14181F] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rec.canApproveLogins}
+                        onChange={(e) =>
+                          onSaveCustomPermission(rec.email, {
+                            ...rec,
+                            canApproveLogins: e.target.checked,
+                            updatedAt: new Date().toISOString(),
+                          })
+                        }
+                        className="accent-[#E3010B]"
+                      />
+                      <span>{lang === 'de' ? 'Onay Yetkilisi' : lang === 'ar' ? 'مخول بالموافقة' : 'Onay Yetkilisi'}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomPermission(rec.email)}
+                      className="p-1.5 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                  {PAGES.map((p) => {
+                    const state = rec.pages[p.key] || { view: false, edit: false };
+                    return (
+                      <div
+                        key={p.key}
+                        className={`p-2 rounded-lg border text-[11px] space-y-1 ${
+                          state.edit
+                            ? 'bg-[#FEF2F2] border-[#E3010B]/35'
+                            : state.view
+                            ? 'bg-[#F0FDF4] border-[#15803D]/30'
+                            : 'bg-[#F8F9FA] border-[#E2E5E9]'
+                        }`}
+                      >
+                        <p className="font-semibold text-[#14181F] truncate">{p.label[lang]}</p>
+                        <div className="flex items-center gap-2.5">
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={state.view}
+                              onChange={() => handleToggleSavedPerm(rec.email, p.key, 'view')}
+                              className="accent-[#15803D]"
+                            />
+                            <span>{lang === 'de' ? 'Lesen' : lang === 'ar' ? 'عرض' : 'Gör'}</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={state.edit}
+                              onChange={() => handleToggleSavedPerm(rec.email, p.key, 'edit')}
+                              className="accent-[#E3010B]"
+                            />
+                            <span>{lang === 'de' ? 'Ändern' : lang === 'ar' ? 'تعديل' : 'Düzenle'}</span>
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Staff Roles (Entwickler, Admin, Yönetici, Kassa) */}
       <section className="bg-white border border-[#E2E5E9] rounded-2xl p-6 space-y-5">
         <div className="flex items-center gap-2 pb-3 border-b border-[#E2E5E9]">
           <Shield className="w-4 h-4 text-[#E3010B]" />
           <h2 className="text-base font-semibold text-[#14181F]">
-            {lang === 'de' ? 'Vorstand / Kassa / Entwickler Rollen' : 'Yetkili Görevli Rolleri'}
+            {lang === 'de' ? 'Vorstand / Kassa / Entwickler Rollen' : lang === 'ar' ? 'أدوار الإدارة' : 'Yetkili Görevli Rolleri'}
           </h2>
         </div>
 
@@ -227,7 +496,7 @@ export function AccessControlPage({
           <input
             type="text"
             required
-            placeholder={lang === 'de' ? 'Name' : 'Adı Soyadı'}
+            placeholder={lang === 'de' ? 'Name' : lang === 'ar' ? 'الاسم' : 'Adı Soyadı'}
             value={staffName}
             onChange={(e) => setStaffName(e.target.value)}
             className="px-3 py-2 text-xs rounded-xl border border-[#E2E5E9]"
@@ -247,7 +516,7 @@ export function AccessControlPage({
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] rounded-xl cursor-pointer"
           >
             <UserPlus className="w-3.5 h-3.5" />
-            {lang === 'de' ? 'Zuweisen' : 'Ata'}
+            {lang === 'de' ? 'Zuweisen' : lang === 'ar' ? 'تعيين' : 'Ata'}
           </button>
         </form>
 

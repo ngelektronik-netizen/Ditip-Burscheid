@@ -1,6 +1,26 @@
 export type Language = 'tr' | 'de' | 'ar';
 
-export type NavTab = 'home' | 'board' | 'qibla' | 'vorstand' | 'gallery' | 'members' | 'kasse' | 'reports' | 'association' | 'access';
+export type NavTab =
+  | 'home'
+  | 'board'
+  | 'qibla'
+  | 'vorstand'
+  | 'gallery'
+  | 'members'
+  | 'kasse'
+  | 'reports'
+  | 'association'
+  | 'profile'
+  | 'revisions'
+  | 'access';
+
+export type KasseSubTab =
+  | 'all'
+  | 'tea_house'
+  | 'contribution_bank'
+  | 'contribution_cash'
+  | 'donation'
+  | 'expenses';
 
 export type CommitteeGroup = 'board' | 'audit' | 'advisory';
 
@@ -28,7 +48,53 @@ export type AppRole = 'developer' | 'admin' | 'manager' | 'treasurer' | 'member'
 
 export type StaffRole = 'developer' | 'admin' | 'manager' | 'treasurer';
 
-export type PermissionPage = 'home' | 'board' | 'qibla' | 'vorstand' | 'gallery' | 'members' | 'kasse' | 'reports' | 'association';
+export type PermissionPage =
+  | 'home'
+  | 'board'
+  | 'qibla'
+  | 'vorstand'
+  | 'gallery'
+  | 'members'
+  | 'kasse'
+  | 'reports'
+  | 'association'
+  | 'profile';
+
+export interface GranularPagePermission {
+  view: boolean;
+  edit: boolean;
+}
+
+export type PagePermissionMap = Partial<Record<PermissionPage, GranularPagePermission>>;
+
+export interface CustomUserPermission {
+  email: string;
+  uid?: string;
+  displayName?: string;
+  canApproveLogins: boolean;
+  pages: PagePermissionMap;
+  updatedAt: string;
+}
+
+export interface RevisionEntry {
+  id: string;
+  timestamp: string;
+  userEmail: string;
+  userName: string;
+  userRole: string;
+  action: string;
+  summary: string;
+  snapshot: {
+    publicConfig: PublicConfig;
+    privateConfig?: PrivateConfig;
+    committees: CommitteeMember[];
+    themeMap: Record<string, unknown>;
+    tabOrder: NavTab[];
+    kasseSubOrder: KasseSubTab[];
+    committeeOrder: CommitteeGroup[];
+    customPermissions: Record<string, CustomUserPermission>;
+  };
+}
 
 export interface AccessRequest {
   id: string;

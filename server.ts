@@ -148,6 +148,136 @@ async function startServer() {
     }
   });
 
+  const getNotifyConfig = () => {
+    const apiKey = process.env.RESEND_API_KEY?.trim() || '';
+    const fromEmail =
+      process.env.NOTIFY_FROM_EMAIL?.trim() || 'DITIB-Burscheid <onboarding@resend.dev>';
+    return {
+      configured: Boolean(apiKey),
+      apiKey,
+      fromEmail,
+    };
+  };
+
+  app.get('/api/notify-status', (_req, res) => {
+    const cfg = getNotifyConfig();
+    res.json({ configured: cfg.configured });
+  });
+
+  app.post('/api/notify-announcement', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        ok: false,
+        configured: false,
+        message: 'Authentication required to send notifications.',
+      });
+    }
+
+    const { title, body, date, recipients } = req.body ?? {};
+    if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' || !body.trim()) {
+      return res.status(400).json({
+        ok: false,
+        configured: false,
+        message: 'Missing announcement title or body.',
+      });
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const cleanRecipients = Array.isArray(recipients)
+      ? Array.from(
+          new Set(
+            recipients
+              .filter((r): r is string => typeof r === 'string')
+              .map((r) => r.trim().toLowerCase())
+              .filter((r) => emailRegex.test(r)),
+          ),
+        ).slice(0, 500)
+      : [];
+
+    const cfg = getNotifyConfig();
+    if (!cfg.configured) {
+      return res.status(200).json({
+        ok: false,
+        configured: false,
+        sentCount: 0,
+        recipientCount: cleanRecipients.length,
+        message: 'RESEND_API_KEY not configured in server secrets.',
+      });
+    }
+
+    if (cleanRecipients.length === 0) {
+      return res.status(200).json({
+        ok: true,
+        configured: true,
+        sentCount: 0,
+        recipientCount: 0,
+        message: 'No valid member email addresses found.',
+      });
+    }
+
+    const safeTitle = title.trim().slice(0, 180);
+    const safeBody = body.trim().slice(0, 2000);
+    const safeDate = typeof date === 'string' ? date.slice(0, 20) : '';
+    const escapeHtml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const html = `<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;border:1px solid #e2e5e9;border-radius:12px;">
+      <h2 style="color:#E3010B;margin:0 0 8px 0;">DITIB-Burscheid · Duyuru</h2>
+      ${safeDate ? `<p style="font-size:12px;color:#525B68;margin:0 0 16px 0;">${escapeHtml(safeDate)}</p>` : ''}
+      <h3 style="color:#14181F;margin:0 0 10px 0;">${escapeHtml(safeTitle)}</h3>
+      <p style="color:#374151;line-height:1.6;white-space:pre-line;">${escapeHtml(safeBody)}</p>
+      <hr style="border:none;border-top:1px solid #e2e5e9;margin:20px 0;" />
+      <p style="font-size:11px;color:#6B7280;margin:0;">DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V. · Massiefen 1, 51399 Burscheid</p>
+    </div>`;
+
+    try {
+      let sentCount = 0;
+      const BATCH_SIZE = 45;
+      for (let i = 0; i < cleanRecipients.length; i += BATCH_SIZE) {
+        const bcc = cleanRecipients.slice(i, i + BATCH_SIZE);
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: cfg.fromEmail,
+            to: [cfg.fromEmail],
+            bcc,
+            subject: `[DITIB-Burscheid] ${safeTitle}`,
+            text: `${safeTitle}\n${safeDate ? safeDate + '\n' : ''}\n${safeBody}\n\nDITIB-Burscheid Türkisch Islamischer Kultur Verein e. V.`,
+            html,
+          }),
+        });
+        if (resp.ok) {
+          sentCount += bcc.length;
+        }
+      }
+      return res.json({
+        ok: sentCount > 0,
+        configured: true,
+        sentCount,
+        recipientCount: cleanRecipients.length,
+        message: sentCount > 0 ? 'Announcement emails sent.' : 'Email provider rejected send request.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Notification error';
+      return res.status(500).json({
+        ok: false,
+        configured: true,
+        sentCount: 0,
+        recipientCount: cleanRecipients.length,
+        message: msg,
+      });
+    }
+  });
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
