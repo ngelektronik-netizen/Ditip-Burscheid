@@ -89,9 +89,10 @@ service cloud.firestore {
 
     function isValidAccessRequest(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'status', 'allowedPages', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'note', 'requestedRole', 'requestedPages', 'status', 'allowedPages', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'username', 'displayName', 'note', 'requestedRole', 'requestedPages', 'status', 'allowedPages', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && isOptString(data, 'username', 40)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && isOptString(data, 'note', 500)
         && isOptString(data, 'requestedRole', 40)
@@ -101,6 +102,15 @@ service cloud.firestore {
         && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 12 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameDoc(data) {
+      return data.keys().hasAll(['username', 'email', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['username', 'email', 'uid', 'createdAt'])
+        && isValidId(data.username) && data.username.size() >= 3 && data.username.size() <= 32
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
     }
 
     function isValidThemeConfig(data) {
@@ -376,9 +386,9 @@ service cloud.firestore {
 
     // Member Login Requests ("Login anfordern" & Admin Approval with per-page view allowlist)
     match /accessRequests/{uid} {
-      allow get: if isValidId(uid) && isVerified() && (request.auth.uid == uid || isSuperAdmin());
+      allow get: if isValidId(uid) && ((isSignedIn() && request.auth.uid == uid) || isSuperAdmin());
       allow list: if isSuperAdmin();
-      allow create: if isValidId(uid) && isVerified()
+      allow create: if isValidId(uid) && isSignedIn()
         && request.auth.uid == uid
         && isValidAccessRequest(incoming())
         && incoming().uid == uid
@@ -391,8 +401,22 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allowedPages', 'note', 'updatedAt']);
-      allow delete: if isValidId(uid) && (isSuperAdmin() || (isVerified() && request.auth.uid == uid));
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allowedPages', 'requestedRole', 'note', 'updatedAt']);
+      allow delete: if isValidId(uid) && (isSuperAdmin() || (isSignedIn() && request.auth.uid == uid));
+    }
+
+    // Username -> email lookup for Benutzername login (exact get only, no listing/enumeration)
+    match /usernames/{usernameId} {
+      allow get: if isValidId(usernameId);
+      allow list: if false;
+      allow create: if isValidId(usernameId) && isSignedIn()
+        && isValidUsernameDoc(incoming())
+        && incoming().username == usernameId
+        && incoming().uid == request.auth.uid
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(usernameId) && (isSuperAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
     }
 
     // Public Theme / Color Palette config

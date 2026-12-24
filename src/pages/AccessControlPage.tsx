@@ -29,6 +29,7 @@ interface AccessControlPageProps {
     allowedPages: PermissionPage[],
     permMatrix: PagePermissionMap,
     canApproveLogins: boolean,
+    grantedRole?: 'member' | 'manager' | 'treasurer' | 'admin',
   ) => Promise<void>;
   onRejectRequest: (req: AccessRequest) => Promise<void>;
   onDeleteRequest: (uid: string) => Promise<void>;
@@ -69,6 +70,16 @@ export function AccessControlPage({
 }: AccessControlPageProps) {
   const [matrixDrafts, setMatrixDrafts] = useState<Record<string, PagePermissionMap>>({});
   const [approverDrafts, setApproverDrafts] = useState<Record<string, boolean>>({});
+  const [roleDrafts, setRoleDrafts] = useState<Record<string, 'member' | 'manager' | 'treasurer' | 'admin'>>({});
+
+  const getReqRole = (req: AccessRequest): 'member' | 'manager' | 'treasurer' | 'admin' => {
+    if (roleDrafts[req.uid]) return roleDrafts[req.uid];
+    const r = (req.requestedRole || 'member').toLowerCase();
+    if (r === 'manager' || r === 'board') return 'manager';
+    if (r === 'treasurer' || r === 'kassa') return 'treasurer';
+    if (r === 'admin') return 'admin';
+    return 'member';
+  };
 
   // Custom email permission form (also used to designate approvers!)
   const [customEmail, setCustomEmail] = useState('');
@@ -225,6 +236,7 @@ export function AccessControlPage({
             {requests.map((req) => {
               const matrix = getReqMatrix(req);
               const canApproveFlag = getReqApproverFlag(req);
+              const selectedGrantRole = getReqRole(req);
               const allowedPages = PAGES.map((p) => p.key).filter((k) => matrix[k]?.view);
 
               return (
@@ -233,6 +245,18 @@ export function AccessControlPage({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-[#14181F]">{req.displayName}</span>
+                        {req.username && (
+                          <span className="text-xs font-mono font-semibold text-[#525B68]">@{req.username}</span>
+                        )}
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#F1F3F6] text-[#14181F] border border-[#E2E5E9]">
+                          {req.requestedRole === 'manager' || req.requestedRole === 'board'
+                            ? lang === 'de' ? 'Vorstand' : 'Yönetici'
+                            : req.requestedRole === 'treasurer' || req.requestedRole === 'kassa'
+                            ? lang === 'de' ? 'Kassenwart' : 'Kasa'
+                            : req.requestedRole === 'admin'
+                            ? 'Admin'
+                            : lang === 'de' ? 'Mitglied' : 'Üye'}
+                        </span>
                         <span
                           className={`text-xs font-semibold ${
                             req.status === 'approved'
@@ -250,6 +274,21 @@ export function AccessControlPage({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={selectedGrantRole}
+                        onChange={(e) =>
+                          setRoleDrafts((prev) => ({
+                            ...prev,
+                            [req.uid]: e.target.value as 'member' | 'manager' | 'treasurer' | 'admin',
+                          }))
+                        }
+                        className="px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-[#E2E5E9] bg-white cursor-pointer"
+                      >
+                        <option value="member">{lang === 'de' ? 'Mitglied' : lang === 'ar' ? 'عضو' : 'Üye'}</option>
+                        <option value="manager">{lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'إداري' : 'Yönetici'}</option>
+                        <option value="treasurer">{lang === 'de' ? 'Kassenwart' : lang === 'ar' ? 'الصندوق' : 'Kasa'}</option>
+                        <option value="admin">Admin</option>
+                      </select>
                       <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] cursor-pointer">
                         <input
                           type="checkbox"
@@ -265,7 +304,7 @@ export function AccessControlPage({
                       </label>
                       <button
                         type="button"
-                        onClick={() => onApproveRequest(req, allowedPages, matrix, canApproveFlag)}
+                        onClick={() => onApproveRequest(req, allowedPages, matrix, canApproveFlag, selectedGrantRole)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />

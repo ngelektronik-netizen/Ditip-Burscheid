@@ -31,8 +31,8 @@ export function ExcelTabBar({
   onOpenOrderModal,
 }: ExcelTabBarProps) {
   return (
-    <div className="no-print bg-[#ECEFF3] border-b border-[#CFD5DE] pt-2.5">
-      <div className="max-w-[1440px] mx-auto px-3 lg:px-6 flex items-end justify-between gap-2">
+    <div className="no-print w-full max-w-full overflow-x-clip bg-[#ECEFF3] border-b border-[#CFD5DE] pt-2">
+      <div className="w-full min-w-0 max-w-[1440px] mx-auto px-2.5 sm:px-3 lg:px-6 flex items-end justify-between gap-1.5 sm:gap-2">
         {/* Scrollable Register Tabs (NO per-tab palette icons!) */}
         <div className="flex items-end gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
           {tabs.map((tab) => {
@@ -69,8 +69,8 @@ export function ExcelTabBar({
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-t-xl border transition-all whitespace-nowrap cursor-pointer ${
                     isActive
-                      ? 'px-5 py-3 text-sm font-bold shadow-xs'
-                      : 'px-3.5 py-2 text-xs font-medium opacity-85 hover:opacity-100'
+                      ? 'px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold shadow-xs'
+                      : 'px-2.5 sm:px-3.5 py-2 text-xs font-medium opacity-85 hover:opacity-100'
                   } ${
                     !hasCustomBg
                       ? isActive
@@ -94,16 +94,16 @@ export function ExcelTabBar({
         </div>
 
         {/* Order + Single Palette Button at the END of the Registerkarte row */}
-        <div className="shrink-0 pb-1.5 ps-2 border-s border-[#CFD5DE]/70 flex items-center gap-1.5">
+        <div className="shrink-0 pb-1.5 ps-1.5 sm:ps-2 border-s border-[#CFD5DE]/70 flex items-center gap-1 sm:gap-1.5">
           {onOpenOrderModal && (
             <button
               type="button"
               onClick={onOpenOrderModal}
               title="Sayfa sırasını düzenle"
               aria-label="Order pages"
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center border bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B] transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B] transition-colors cursor-pointer"
             >
-              <ListOrdered className="w-4 h-4" />
+              <ListOrdered className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           )}
           <button
@@ -112,13 +112,13 @@ export function ExcelTabBar({
             title="Palette — tıklayıp istediğiniz sekmeye veya alana dokunun"
             aria-label="Palette"
             aria-pressed={palettePickMode}
-            className={`w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
               palettePickMode
                 ? 'bg-[#E3010B] text-white border-[#E3010B] shadow-sm'
                 : 'bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B]'
             }`}
           >
-            <Palette className="w-4 h-4" />
+            <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
         </div>
       </div>

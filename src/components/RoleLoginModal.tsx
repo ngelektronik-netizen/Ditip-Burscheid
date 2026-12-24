@@ -18,6 +18,19 @@ import {
 import type { User } from 'firebase/auth';
 import type { AccessRequest, AppRole, Language, PermissionPage } from '../types';
 
+export type RequestableRole = 'member' | 'manager' | 'treasurer' | 'admin';
+
+export interface RequestWithCredentialsInput {
+  displayName: string;
+  username: string;
+  email: string;
+  password: string;
+  requestedRole: RequestableRole;
+  requestedPages: PermissionPage[];
+  note: string;
+  rememberMe: boolean;
+}
+
 interface RoleLoginModalProps {
   lang: Language;
   user: User | null;
@@ -25,13 +38,20 @@ interface RoleLoginModalProps {
   accessRequest: AccessRequest | null;
   onGoogleSignIn: (selectedPortalRole: string, rememberMe: boolean) => Promise<void>;
   onGoogleRedirectSignIn?: (rememberMe: boolean) => Promise<void>;
-  onEmailSignIn: (email: string, password: string, rememberMe: boolean) => Promise<void>;
+  onEmailSignIn: (identifier: string, password: string, rememberMe: boolean) => Promise<void>;
   onEmailRegister: (email: string, password: string, displayName: string, rememberMe: boolean) => Promise<void>;
-  onPasswordReset: (email: string) => Promise<boolean>;
+  onRequestWithCredentials?: (input: RequestWithCredentialsInput) => Promise<boolean>;
+  onPasswordReset: (identifier: string) => Promise<boolean>;
   onResendVerification: () => Promise<void>;
   onRefreshVerification: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onSubmitAccessRequest: (displayName: string, note: string, requestedPages: PermissionPage[]) => Promise<void>;
+  onSubmitAccessRequest: (
+    displayName: string,
+    note: string,
+    requestedPages: PermissionPage[],
+    requestedRole?: RequestableRole,
+    username?: string,
+  ) => Promise<void>;
   onClose: () => void;
   authError?: string | null;
 }
@@ -88,14 +108,65 @@ const PORTAL_ROLES: Array<{
   },
 ];
 
+const REQUEST_ROLE_OPTIONS: Array<{
+  key: RequestableRole;
+  icon: typeof Shield;
+  labels: Record<Language, string>;
+  defaultPages: PermissionPage[];
+}> = [
+  {
+    key: 'member',
+    icon: UserCheck,
+    labels: { tr: 'Üye', de: 'Mitglied', ar: 'عضو' },
+    defaultPages: ['board', 'qibla', 'gallery', 'association', 'profile'],
+  },
+  {
+    key: 'manager',
+    icon: Users,
+    labels: { tr: 'Yönetici', de: 'Vorstand', ar: 'إداري' },
+    defaultPages: ['board', 'qibla', 'vorstand', 'gallery', 'members', 'association', 'profile'],
+  },
+  {
+    key: 'treasurer',
+    icon: Wallet,
+    labels: { tr: 'Kasa', de: 'Kasse', ar: 'الصندوق' },
+    defaultPages: ['board', 'qibla', 'members', 'kasse', 'reports', 'association', 'profile'],
+  },
+  {
+    key: 'admin',
+    icon: Shield,
+    labels: { tr: 'Admin', de: 'Admin', ar: 'أدمن' },
+    defaultPages: ['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'],
+  },
+];
+
 const REQUESTABLE_PAGES: Array<{ key: PermissionPage; labels: Record<Language, string> }> = [
   { key: 'board', labels: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'لوحة الإعلانات' } },
   { key: 'qibla', labels: { tr: 'Kıble & Vakitler', de: 'Qibla & Zeiten', ar: 'القبلة والمواقيت' } },
+  { key: 'vorstand', labels: { tr: 'Yönetim Kurulu', de: 'Vorstand', ar: 'الإدارة' } },
+  { key: 'gallery', labels: { tr: 'Resim Galerisi', de: 'Galerie', ar: 'المعرض' } },
   { key: 'members', labels: { tr: 'Üye Listesi', de: 'Mitglieder', ar: 'الأعضاء' } },
-  { key: 'kasse', labels: { tr: 'Kasa Özeti', de: 'Kasse', ar: 'الصندوق' } },
+  { key: 'kasse', labels: { tr: 'Kasa', de: 'Kasse', ar: 'الصندوق' } },
   { key: 'reports', labels: { tr: 'Mali Raporlar / PDF', de: 'Finanzamt / PDF', ar: 'التقارير الضريبية / PDF' } },
   { key: 'association', labels: { tr: 'Dernek Bilgileri', de: 'Verein', ar: 'الجمعية' } },
 ];
+
+export function formatRoleLabel(role: string | undefined, lang: Language): string {
+  const r = (role || 'member').toLowerCase();
+  if (r === 'manager' || r === 'board') return lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'إداري' : 'Yönetici';
+  if (r === 'treasurer' || r === 'kassa') return lang === 'de' ? 'Kassenwart' : lang === 'ar' ? 'أمين الصندوق' : 'Kasa';
+  if (r === 'admin') return 'Admin';
+  if (r === 'developer') return 'Entwickler';
+  return lang === 'de' ? 'Mitglied' : lang === 'ar' ? 'عضو' : 'Üye';
+}
+
+function sanitizeUsernameInput(val: string): string {
+  return val
+    .toLowerCase()
+    .replace(/\s+/g, '_')
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 32);
+}
 
 type AuthMode = 'login' | 'register' | 'forgot';
 
@@ -108,6 +179,7 @@ export function RoleLoginModal({
   onGoogleRedirectSignIn,
   onEmailSignIn,
   onEmailRegister,
+  onRequestWithCredentials,
   onPasswordReset,
   onResendVerification,
   onRefreshVerification,
@@ -120,23 +192,36 @@ export function RoleLoginModal({
   const [mode, setMode] = useState<AuthMode>('login');
   const [busy, setBusy] = useState(false);
 
-  // Email/Password form state
-  const [email, setEmail] = useState(() => localStorage.getItem('ditib_last_email') || '');
+  // Login form state (supports Benutzername OR E-Mail)
+  const [identifier, setIdentifier] = useState(() => localStorage.getItem('ditib_last_email') || '');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
-  const [showPassword, setShowPassword] = useState(false);
-  const [localMsg, setLocalMsg] = useState<{ text: string; tone: 'error' | 'success' } | null>(null);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
 
-  // Member access request form
+  // Login Request ("Login anfordern") form state with role + username + password
+  const [reqRole, setReqRole] = useState<RequestableRole>('member');
   const [reqName, setReqName] = useState(user?.displayName || '');
+  const [reqUsername, setReqUsername] = useState('');
+  const [reqEmail, setReqEmail] = useState('');
+  const [reqPassword, setReqPassword] = useState('');
+  const [reqConfirmPassword, setReqConfirmPassword] = useState('');
+  const [showReqPassword, setShowReqPassword] = useState(false);
+  const [showReqConfirmPassword, setShowReqConfirmPassword] = useState(false);
   const [reqNote, setReqNote] = useState('');
-  const [reqPages, setReqPages] = useState<PermissionPage[]>(['board', 'qibla', 'association']);
+  const [reqPages, setReqPages] = useState<PermissionPage[]>(['board', 'qibla', 'gallery', 'association', 'profile']);
   const [reqSent, setReqSent] = useState(false);
+  const [previewRequestForm, setPreviewRequestForm] = useState(false);
+
+  const [localMsg, setLocalMsg] = useState<{ text: string; tone: 'error' | 'success' } | null>(null);
 
   const toggleReqPage = (p: PermissionPage) => {
     setReqPages((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
+  };
+
+  const handleSelectRequestRole = (role: RequestableRole) => {
+    setReqRole(role);
+    const opt = REQUEST_ROLE_OPTIONS.find((r) => r.key === role);
+    if (opt) setReqPages([...opt.defaultPages]);
   };
 
   const handleGoogleClick = async () => {
@@ -149,16 +234,15 @@ export function RoleLoginModal({
     }
   };
 
-  const handleEmailFormSubmit = async (e: React.FormEvent) => {
+  const handleAuthFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalMsg(null);
 
-    if (!email.trim()) return;
-
     if (mode === 'forgot') {
+      if (!identifier.trim()) return;
       setBusy(true);
       try {
-        const ok = await onPasswordReset(email.trim());
+        const ok = await onPasswordReset(identifier.trim());
         if (ok) {
           setLocalMsg({
             tone: 'success',
@@ -177,14 +261,28 @@ export function RoleLoginModal({
     }
 
     if (mode === 'register') {
-      if (password.length < 6) {
+      const cleanUsername = sanitizeUsernameInput(reqUsername);
+      if (!reqName.trim() || !reqEmail.trim()) return;
+      if (cleanUsername.length < 3) {
+        setLocalMsg({
+          tone: 'error',
+          text:
+            lang === 'de'
+              ? 'Benutzername muss mind. 3 Zeichen lang sein (a-z, 0-9, _ oder -).'
+              : lang === 'ar'
+              ? 'يجب أن يكون اسم المستخدم 3 أحرف على الأقل.'
+              : 'Kullanıcı adı en az 3 karakter olmalıdır (harf, rakam, _ veya -).',
+        });
+        return;
+      }
+      if (reqPassword.length < 6) {
         setLocalMsg({
           tone: 'error',
           text: lang === 'de' ? 'Passwort muss mind. 6 Zeichen lang sein.' : 'Parola en az 6 karakter olmalıdır.',
         });
         return;
       }
-      if (password !== confirmPassword) {
+      if (reqPassword !== reqConfirmPassword) {
         setLocalMsg({
           tone: 'error',
           text: lang === 'de' ? 'Passwörter stimmen nicht überein.' : 'Parolalar eşleşmiyor.',
@@ -193,38 +291,63 @@ export function RoleLoginModal({
       }
       setBusy(true);
       try {
-        if (rememberMe) localStorage.setItem('ditib_last_email', email.trim());
-        else localStorage.removeItem('ditib_last_email');
-        await onEmailRegister(email.trim(), password, displayName.trim(), rememberMe);
-        setLocalMsg({
-          tone: 'success',
-          text:
-            lang === 'de'
-              ? 'Konto erstellt. Bitte bestätigen Sie Ihre E-Mail-Adresse über den gesendeten Link.'
-              : 'Hesabınız oluşturuldu! E-postanıza gelen doğrulama bağlantısına tıklayın.',
-        });
+        if (rememberMe) localStorage.setItem('ditib_last_email', cleanUsername);
+        if (onRequestWithCredentials) {
+          const ok = await onRequestWithCredentials({
+            displayName: reqName.trim(),
+            username: cleanUsername,
+            email: reqEmail.trim().toLowerCase(),
+            password: reqPassword,
+            requestedRole: reqRole,
+            requestedPages: reqPages,
+            note: reqNote.trim(),
+            rememberMe,
+          });
+          if (ok) {
+            setReqSent(true);
+            setLocalMsg({
+              tone: 'success',
+              text:
+                lang === 'de'
+                  ? 'Anfrage gesendet! Nach Freigabe können Sie sich mit Benutzername und Passwort anmelden.'
+                  : lang === 'ar'
+                  ? 'تم إرسال الطلب! بعد الموافقة يمكنك الدخول باسم المستخدم وكلمة المرور.'
+                  : 'Talebiniz gönderildi! Onay sonrası kullanıcı adınız ve parolanızla giriş yapabilirsiniz.',
+            });
+          }
+        } else {
+          await onEmailRegister(reqEmail.trim().toLowerCase(), reqPassword, reqName.trim(), rememberMe);
+        }
       } finally {
         setBusy(false);
       }
       return;
     }
 
+    // Login mode (Benutzername OR E-Mail)
+    if (!identifier.trim()) return;
     setBusy(true);
     try {
-      if (rememberMe) localStorage.setItem('ditib_last_email', email.trim());
+      if (rememberMe) localStorage.setItem('ditib_last_email', identifier.trim());
       else localStorage.removeItem('ditib_last_email');
-      await onEmailSignIn(email.trim(), password, rememberMe);
+      await onEmailSignIn(identifier.trim(), password, rememberMe);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleRequestSubmit = async (e: React.FormEvent) => {
+  const handleSignedInRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reqName.trim()) return;
     setBusy(true);
     try {
-      await onSubmitAccessRequest(reqName.trim(), reqNote.trim(), reqPages);
+      await onSubmitAccessRequest(
+        reqName.trim(),
+        reqNote.trim(),
+        reqPages,
+        reqRole,
+        sanitizeUsernameInput(reqUsername) || undefined,
+      );
       setReqSent(true);
     } finally {
       setBusy(false);
@@ -241,6 +364,13 @@ export function RoleLoginModal({
   const displayedError = localMsg?.tone === 'error' ? localMsg.text : authError;
   const displayedSuccess = localMsg?.tone === 'success' ? localMsg.text : null;
 
+  const passwordToggleLabel =
+    lang === 'de'
+      ? 'Passwort anzeigen/ausblenden'
+      : lang === 'ar'
+      ? 'إظهار/إخفاء كلمة المرور'
+      : 'Parolayı göster/gizle';
+
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
       <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-xl">
@@ -256,7 +386,7 @@ export function RoleLoginModal({
         </div>
 
         <div className="p-6 space-y-5">
-          {/* 5 Role cards */}
+          {/* 5 Role overview cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {PORTAL_ROLES.map((item) => {
               const Icon = item.icon;
@@ -265,7 +395,17 @@ export function RoleLoginModal({
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => setSelectedRole(item.key)}
+                  onClick={() => {
+                    setSelectedRole(item.key);
+                    if (
+                      item.key === 'member' ||
+                      item.key === 'manager' ||
+                      item.key === 'treasurer' ||
+                      item.key === 'admin'
+                    ) {
+                      handleSelectRequestRole(item.key);
+                    }
+                  }}
                   className={`p-3 rounded-xl border text-start flex items-start gap-2.5 transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#FDF2F2] border-[#E3010B] text-[#14181F]'
@@ -301,7 +441,7 @@ export function RoleLoginModal({
             </div>
           )}
 
-          {/* Signed-out: Email/Password (Login / Register / Forgot Password) + Google */}
+          {/* Signed-out: Login (Username/E-Mail + Password) / Login Anfordern (Role + Username + Password) / Forgot */}
           {!user ? (
             <div className="pt-4 border-t border-[#E2E5E9] space-y-4">
               {/* Auth Mode Switcher */}
@@ -325,12 +465,14 @@ export function RoleLoginModal({
                     setMode('register');
                     setLocalMsg(null);
                   }}
-                  className={`flex-1 min-w-[120px] py-2 px-3 text-xs font-semibold rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-                    mode === 'register' ? 'bg-white text-[#14181F] shadow-xs' : 'text-[#525B68]'
+                  className={`flex-1 min-w-[130px] py-2 px-3 text-xs font-bold rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5 border transition-colors ${
+                    mode === 'register'
+                      ? 'bg-[#E3010B] text-white border-[#E3010B] shadow-xs'
+                      : 'bg-[#FEF2F2] text-[#E3010B] border-[#E3010B]/30 hover:bg-[#FEE2E2]'
                   }`}
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  {lang === 'de' ? 'Passwort festlegen' : lang === 'ar' ? 'إنشاء حساب' : 'Kayıt / Parola Belirle'}
+                  {lang === 'de' ? 'Login anfordern' : lang === 'ar' ? 'طلب دخول' : 'Login Anfordern'}
                 </button>
                 <button
                   type="button"
@@ -347,78 +489,228 @@ export function RoleLoginModal({
                 </button>
               </div>
 
-              <form onSubmit={handleEmailFormSubmit} className="space-y-3">
-                {mode === 'register' && (
-                  <div>
-                    <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      {lang === 'de' ? 'Vor- und Nachname' : lang === 'ar' ? 'الاسم الكامل' : 'Adı Soyadı'}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={120}
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium text-[#525B68] mb-1">E-Mail</label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@beispiel.de"
-                    dir="ltr"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
-                  />
-                </div>
-
-                {mode !== 'forgot' && (
-                  <div>
-                    <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      {lang === 'de' ? 'Passwort' : lang === 'ar' ? 'كلمة المرور' : 'Parola'}
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        minLength={mode === 'register' ? 6 : 1}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        dir="ltr"
-                        className="w-full px-3.5 py-2.5 pe-10 text-sm rounded-xl border border-[#E2E5E9]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        aria-label="Toggle password visibility"
-                        className="absolute inset-y-0 end-0 px-3 text-[#525B68] hover:text-[#14181F] cursor-pointer"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
+              <form onSubmit={handleAuthFormSubmit} className="space-y-3">
+                {mode === 'register' ? (
+                  <>
+                    {/* Role selection */}
+                    <div>
+                      <label className="block text-xs font-semibold text-[#14181F] mb-1.5">
+                        {lang === 'de'
+                          ? 'Gewünschte Rolle wählen'
+                          : lang === 'ar'
+                          ? 'اختر الدور المطلوب'
+                          : 'İstenen Yetkiyi Seçin'}
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {REQUEST_ROLE_OPTIONS.map((opt) => {
+                          const Icon = opt.icon;
+                          const active = reqRole === opt.key;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => handleSelectRequestRole(opt.key)}
+                              className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                                  : 'bg-[#F8F9FA] text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                              <span>{opt.labels[lang]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
 
-                {mode === 'register' && (
-                  <div>
-                    <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      {lang === 'de' ? 'Passwort wiederholen' : lang === 'ar' ? 'تأكيد كلمة المرور' : 'Parola Tekrar'}
-                    </label>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      dir="ltr"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
-                    />
-                  </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {lang === 'de' ? 'Vor- und Nachname' : lang === 'ar' ? 'الاسم الكامل' : 'Adı Soyadı'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={120}
+                          value={reqName}
+                          onChange={(e) => setReqName(e.target.value)}
+                          placeholder={lang === 'de' ? 'z. B. Ahmet Yılmaz' : 'Örn. Ahmet Yılmaz'}
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {lang === 'de' ? 'Benutzername (für Login)' : lang === 'ar' ? 'اسم المستخدم' : 'Kullanıcı Adı (Benutzername)'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          minLength={3}
+                          maxLength={32}
+                          value={reqUsername}
+                          onChange={(e) => setReqUsername(sanitizeUsernameInput(e.target.value))}
+                          placeholder="ahmet_burscheid"
+                          dir="ltr"
+                          className="w-full px-3.5 py-2.5 text-sm font-mono rounded-xl border border-[#E2E5E9]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">E-Mail</label>
+                        <input
+                          type="email"
+                          required
+                          value={reqEmail}
+                          onChange={(e) => setReqEmail(e.target.value)}
+                          placeholder="name@beispiel.de"
+                          dir="ltr"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {lang === 'de' ? 'Notiz / Telefon (optional)' : lang === 'ar' ? 'ملاحظة / هاتف (اختياري)' : 'Not / Telefon (isteğe bağlı)'}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={500}
+                          value={reqNote}
+                          onChange={(e) => setReqNote(e.target.value)}
+                          placeholder={lang === 'de' ? 'Telefon oder Grund' : 'Telefon veya açıklama'}
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {lang === 'de' ? 'Passwort wählen' : lang === 'ar' ? 'اختر كلمة المرور' : 'Parola Belirle'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showReqPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            value={reqPassword}
+                            onChange={(e) => setReqPassword(e.target.value)}
+                            dir="ltr"
+                            className="w-full px-3.5 py-2.5 pe-10 text-sm rounded-xl border border-[#E2E5E9]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowReqPassword((v) => !v)}
+                            aria-label={passwordToggleLabel}
+                            title={passwordToggleLabel}
+                            className="absolute inset-y-0 end-0 px-3 flex items-center text-[#525B68] hover:text-[#14181F] cursor-pointer"
+                          >
+                            {showReqPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {lang === 'de' ? 'Passwort wiederholen' : lang === 'ar' ? 'تأكيد كلمة المرور' : 'Parola Tekrar'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showReqConfirmPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            value={reqConfirmPassword}
+                            onChange={(e) => setReqConfirmPassword(e.target.value)}
+                            dir="ltr"
+                            className="w-full px-3.5 py-2.5 pe-10 text-sm rounded-xl border border-[#E2E5E9]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowReqConfirmPassword((v) => !v)}
+                            aria-label={passwordToggleLabel}
+                            title={passwordToggleLabel}
+                            className="absolute inset-y-0 end-0 px-3 flex items-center text-[#525B68] hover:text-[#14181F] cursor-pointer"
+                          >
+                            {showReqConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#525B68] mb-1.5">
+                        {lang === 'de' ? 'Angeforderte Seiten' : lang === 'ar' ? 'الصفحات المطلوبة' : 'Talep Edilen Sayfalar'}
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {REQUESTABLE_PAGES.map((p) => {
+                          const active = reqPages.includes(p.key);
+                          return (
+                            <button
+                              key={p.key}
+                              type="button"
+                              onClick={() => toggleReqPage(p.key)}
+                              className={`px-2.5 py-1.5 text-xs font-medium rounded-xl border cursor-pointer ${
+                                active
+                                  ? 'bg-[#14181F] text-white border-[#14181F]'
+                                  : 'bg-white text-[#525B68] border-[#E2E5E9]'
+                              }`}
+                            >
+                              {p.labels[lang]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-[#525B68] mb-1">
+                        {lang === 'de'
+                          ? 'Benutzername oder E-Mail'
+                          : lang === 'ar'
+                          ? 'اسم المستخدم أو البريد الإلكتروني'
+                          : 'Kullanıcı Adı (Benutzername) veya E-Posta'}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="ahmet_burscheid / name@beispiel.de"
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E2E5E9]"
+                      />
+                    </div>
+
+                    {mode === 'login' && (
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {lang === 'de' ? 'Passwort' : lang === 'ar' ? 'كلمة المرور' : 'Parola'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showLoginPassword ? 'text' : 'password'}
+                            required
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            dir="ltr"
+                            className="w-full px-3.5 py-2.5 pe-10 text-sm rounded-xl border border-[#E2E5E9]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowLoginPassword((v) => !v)}
+                            aria-label={passwordToggleLabel}
+                            title={passwordToggleLabel}
+                            className="absolute inset-y-0 end-0 px-3 flex items-center text-[#525B68] hover:text-[#14181F] cursor-pointer"
+                          >
+                            {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {mode !== 'forgot' && (
@@ -477,15 +769,15 @@ export function RoleLoginModal({
                         {busy
                           ? '…'
                           : lang === 'de'
-                          ? 'Registrieren & speichern'
+                          ? 'Login anfordern & senden'
                           : lang === 'ar'
-                          ? 'إنشاء الحساب'
-                          : 'Kaydol & Parolayı Kaydet'}
+                          ? 'إرسال طلب الدخول'
+                          : 'Onaya Gönder (Login Anfordern)'}
                       </>
                     ) : (
                       <>
                         <LogIn className="w-4 h-4" />
-                        {busy ? '…' : lang === 'de' ? 'Mit E-Mail anmelden' : lang === 'ar' ? 'دخول بالبريد' : 'E-Posta ile Giriş Yap'}
+                        {busy ? '…' : lang === 'de' ? 'Anmelden' : lang === 'ar' ? 'دخول' : 'Giriş Yap'}
                       </>
                     )}
                   </button>
@@ -499,6 +791,32 @@ export function RoleLoginModal({
                     <span>Google</span>
                   </button>
                 </div>
+
+                {mode === 'login' && (
+                  <div className="pt-1 text-center">
+                    <span className="text-xs text-[#525B68]">
+                      {lang === 'de'
+                        ? 'Noch kein Zugang? '
+                        : lang === 'ar'
+                        ? 'ليس لديك حساب؟ '
+                        : 'Henüz hesabınız yok mu? '}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('register');
+                        setLocalMsg(null);
+                      }}
+                      className="text-xs font-bold text-[#E3010B] hover:underline cursor-pointer"
+                    >
+                      {lang === 'de'
+                        ? 'Login anfordern (Vorstand / Kasse / Mitglied)'
+                        : lang === 'ar'
+                        ? 'طلب دخول (إدارة / صندوق / عضو)'
+                        : 'Login Anfordern (Yönetici / Kasa / Üye)'}
+                    </button>
+                  </div>
+                )}
 
                 {onGoogleRedirectSignIn && (
                   <p className="text-[11px] text-[#525B68] text-center pt-1">
@@ -538,7 +856,10 @@ export function RoleLoginModal({
                   <p className="font-semibold text-[#14181F]">{user.email}</p>
                   <p className="text-[#525B68] mt-0.5">
                     {lang === 'de' ? 'Aktive Rolle' : lang === 'ar' ? 'الدور الحالي' : 'Aktif Rol'}:{' '}
-                    <strong className="text-[#E3010B] uppercase">{currentRole}</strong>
+                    <strong className="text-[#E3010B] uppercase">{formatRoleLabel(currentRole, lang)}</strong>
+                    {accessRequest?.username && (
+                      <span className="ms-2 font-mono text-[#14181F]">@{accessRequest.username}</span>
+                    )}
                   </p>
                 </div>
                 <button
@@ -550,6 +871,93 @@ export function RoleLoginModal({
                 </button>
               </div>
 
+              {/* Quick access to Login Anfordern form even while signed in */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewRequestForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border border-[#E3010B]/40 bg-[#FEF2F2] text-[#E3010B] hover:bg-[#FEE2E2] cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  {previewRequestForm
+                    ? lang === 'de'
+                      ? 'Login-Anfordern-Vorschau schließen'
+                      : lang === 'ar'
+                      ? 'إخفاء نموذج طلب الدخول'
+                      : 'Login Anfordern Önizlemesini Gizle'
+                    : lang === 'de'
+                    ? 'Login anfordern (Formular anzeigen)'
+                    : lang === 'ar'
+                    ? 'عرض نموذج طلب الدخول'
+                    : 'Login Anfordern Formunu Gör'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onSignOut();
+                    setMode('register');
+                    setPreviewRequestForm(false);
+                    setLocalMsg(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-[#E2E5E9] bg-white text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-[#525B68]" />
+                  {lang === 'de'
+                    ? 'Abmelden & neuen Login anfordern'
+                    : lang === 'ar'
+                    ? 'خروج وطلب دخول جديد'
+                    : 'Çıkış Yap & Yeni Talep Gönder'}
+                </button>
+              </div>
+
+              {previewRequestForm && (
+                <div className="rounded-xl border border-[#E3010B]/30 bg-[#FFFBFB] p-4 space-y-3">
+                  <p className="text-xs text-[#525B68] leading-relaxed">
+                    {lang === 'de'
+                      ? 'So sehen neue Mitglieder / Vorstand / Kasse das Login-Anfordern-Formular (mit Benutzername, Passwort & Auge-Symbol). Zum Absenden für ein neues Konto bitte oben „Abmelden & neuen Login anfordern“ wählen.'
+                      : lang === 'ar'
+                      ? 'هكذا يرى الأعضاء الجدد نموذج طلب الدخول (مع اسم المستخدم وكلمة المرور وزر الإظهار). لإرسال طلب بحساب جديد اضغط على "خروج وطلب دخول جديد".'
+                      : 'Yeni üye, yönetici veya kasadarların gördüğü Login Anfordern formu böyledir (yetki seçimi, kullanıcı adı ve göz simgeli parola ile). Başka bir hesap adına talep göndermek için üstteki "Çıkış Yap & Yeni Talep Gönder" butonunu kullanabilirsiniz.'}
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {REQUEST_ROLE_OPTIONS.map((opt) => {
+                      const Icon = opt.icon;
+                      const active = reqRole === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => handleSelectRequestRole(opt.key)}
+                          className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border cursor-pointer ${
+                            active
+                              ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                              : 'bg-white text-[#14181F] border-[#E2E5E9]'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{opt.labels[lang]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="px-3 py-2 rounded-xl border border-[#E2E5E9] bg-white text-[#525B68]">
+                      {lang === 'de' ? 'Vor- und Nachname' : 'Adı Soyadı'}
+                    </div>
+                    <div className="px-3 py-2 rounded-xl border border-[#E2E5E9] bg-white text-[#525B68] font-mono">
+                      Benutzername (ahmet_burscheid)
+                    </div>
+                    <div className="px-3 py-2 rounded-xl border border-[#E2E5E9] bg-white text-[#525B68]">
+                      E-Mail
+                    </div>
+                    <div className="px-3 py-2 rounded-xl border border-[#E2E5E9] bg-white text-[#525B68] flex items-center justify-between">
+                      <span>••••••••</span>
+                      <Eye className="w-3.5 h-3.5 text-[#525B68]" />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Email verification notice for Email/Password accounts */}
               {!user.emailVerified && (
                 <div className="rounded-xl border border-[#B45309]/40 bg-[#FFFBEB] p-4 space-y-2.5">
@@ -558,6 +966,8 @@ export function RoleLoginModal({
                     <p>
                       {lang === 'de'
                         ? 'Bitte bestätigen Sie Ihre E-Mail-Adresse über den Link in Ihrem Postfach, damit die Zugriffsrechte aktiviert werden.'
+                        : lang === 'ar'
+                        ? 'يرجى تأكيد بريدك الإلكتروني عبر الرابط المرسل لتفعيل الصلاحيات.'
                         : 'Yetkilerinizin aktif olması için lütfen e-posta adresinize gönderilen doğrulama bağlantısına tıklayın.'}
                     </p>
                   </div>
@@ -580,17 +990,38 @@ export function RoleLoginModal({
                 </div>
               )}
 
-              {/* Member Login Request Status / Form */}
-              {user.emailVerified && currentRole === 'guest' && !accessRequest && !reqSent && (
-                <form onSubmit={handleRequestSubmit} className="space-y-3 border border-[#E2E5E9] rounded-xl p-4">
+              {/* Signed-in user without access request yet (e.g. Google login) */}
+              {currentRole === 'guest' && !accessRequest && !reqSent && (
+                <form onSubmit={handleSignedInRequestSubmit} className="space-y-3 border border-[#E2E5E9] rounded-xl p-4">
                   <h3 className="text-sm font-semibold text-[#14181F]">
                     {lang === 'de'
-                      ? 'Mitglieder-Zugang anfordern'
+                      ? 'Login / Rolle anfordern'
                       : lang === 'ar'
-                      ? 'طلب إذن دخول عضو'
-                      : 'Üye Giriş İzni İste'}
+                      ? 'طلب إذن الدخول والدور'
+                      : 'Giriş & Yetki Talebi Gönder'}
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {REQUEST_ROLE_OPTIONS.map((opt) => {
+                      const Icon = opt.icon;
+                      const active = reqRole === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => handleSelectRequestRole(opt.key)}
+                          className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border cursor-pointer ${
+                            active
+                              ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                              : 'bg-[#F8F9FA] text-[#14181F] border-[#E2E5E9]'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{opt.labels[lang]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <input
                       type="text"
                       required
@@ -601,9 +1032,17 @@ export function RoleLoginModal({
                     />
                     <input
                       type="text"
+                      value={reqUsername}
+                      onChange={(e) => setReqUsername(sanitizeUsernameInput(e.target.value))}
+                      placeholder={lang === 'de' ? 'Benutzername (opt.)' : 'Kullanıcı adı (ops.)'}
+                      dir="ltr"
+                      className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-[#E2E5E9]"
+                    />
+                    <input
+                      type="text"
                       value={reqNote}
                       onChange={(e) => setReqNote(e.target.value)}
-                      placeholder={lang === 'de' ? 'Notiz / Telefon (optional)' : 'Not / Telefon (isteğe bağlı)'}
+                      placeholder={lang === 'de' ? 'Notiz / Telefon (opt.)' : 'Not / Telefon (ops.)'}
                       className="w-full px-3 py-2 text-sm rounded-xl border border-[#E2E5E9]"
                     />
                   </div>
@@ -648,10 +1087,10 @@ export function RoleLoginModal({
                     <p className="font-semibold text-[#14181F]">
                       {accessRequest?.status === 'approved'
                         ? lang === 'de'
-                          ? 'Ihr Zugang wurde freigegeben (Nur Lesen).'
+                          ? 'Ihr Zugang wurde freigegeben!'
                           : lang === 'ar'
-                          ? 'تمت الموافقة على دخولك (للقراءة فقط).'
-                          : 'Giriş talebiniz onaylandı (sadece görüntüleme).'
+                          ? 'تمت الموافقة على دخولك!'
+                          : 'Giriş talebiniz onaylandı!'
                         : accessRequest?.status === 'rejected'
                         ? lang === 'de'
                           ? 'Ihre Anfrage wurde abgelehnt.'
@@ -663,6 +1102,15 @@ export function RoleLoginModal({
                         : lang === 'ar'
                         ? 'تم إرسال الطلب — بانتظار الموافقة.'
                         : 'Giriş talebiniz alındı — onay bekleniyor.'}
+                    </p>
+                    <p className="text-[#525B68]">
+                      {lang === 'de' ? 'Angeforderte Rolle' : lang === 'ar' ? 'الدور المطلوب' : 'Talep Edilen Rol'}:{' '}
+                      <strong className="text-[#14181F]">
+                        {formatRoleLabel(accessRequest?.requestedRole || reqRole, lang)}
+                      </strong>
+                      {(accessRequest?.username || reqUsername) && (
+                        <span className="ms-2 font-mono">@{accessRequest?.username || reqUsername}</span>
+                      )}
                     </p>
                     {accessRequest?.allowedPages && accessRequest.allowedPages.length > 0 && (
                       <p className="text-[#525B68]">

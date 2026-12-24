@@ -100,6 +100,7 @@ export interface AccessRequest {
   id: string;
   uid: string;
   email: string;
+  username?: string;
   displayName: string;
   note?: string;
   requestedRole?: string;

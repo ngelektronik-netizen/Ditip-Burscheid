@@ -72,30 +72,42 @@ export function TopBar({
   onSignOut,
 }: TopBarProps) {
   return (
-    <header className="no-print sticky top-0 z-40 bg-white border-b border-[#E2E5E9]">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+    <header className="no-print sticky top-0 z-40 w-full max-w-full overflow-x-clip bg-white border-b border-[#E2E5E9]">
+      <div className="w-full min-w-0 max-w-[1440px] mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-4">
         {/* Brand */}
         <button
           type="button"
           onClick={onOpenHome}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1.5 py-1 hover:bg-[#F8F9FA]"
+          className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink cursor-pointer rounded-xl px-1 py-1 hover:bg-[#F8F9FA]"
         >
           <img
             src="/assets/ditib-logo.png"
             alt="DITIB"
-            className="h-7 w-auto object-contain shrink-0"
+            className="h-6 sm:h-7 w-auto object-contain shrink-0"
             referrerPolicy="no-referrer"
           />
-          <span className="font-heading text-base font-bold tracking-tight text-[#14181F] whitespace-nowrap">
+          <span className="font-heading text-[13px] sm:text-base font-bold tracking-tight text-[#14181F] truncate">
             Ditib-Burscheid
           </span>
         </button>
 
         {/* Actions: Language · Palette · Circular Refresh · Rounded Save · Login/Role */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Language selector */}
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Compact Language Select (mobile) */}
+          <select
+            value={lang}
+            onChange={(e) => onChangeLang(e.target.value as Language)}
+            aria-label="Language"
+            className="sm:hidden h-8 px-1.5 text-[11px] font-bold uppercase bg-[#F8F9FA] border border-[#E2E5E9] rounded-lg text-[#14181F] cursor-pointer"
+          >
+            <option value="tr">TR</option>
+            <option value="de">DE</option>
+            <option value="ar">AR</option>
+          </select>
+
+          {/* Segmented Language selector (desktop / tablet) */}
           <div
-            className="flex items-center border border-[#E2E5E9] bg-[#F8F9FA] rounded-xl p-0.5"
+            className="hidden sm:flex items-center border border-[#E2E5E9] bg-[#F8F9FA] rounded-xl p-0.5"
             role="group"
             aria-label="Language"
           >
@@ -121,7 +133,7 @@ export function TopBar({
             onClick={onOpenPalette}
             aria-pressed={Boolean(palettePickMode)}
             title={lang === 'de' ? 'Farbpalette (klicken & Bereich wählen)' : lang === 'ar' ? 'لوحة الألوان' : 'Renk Paleti (tıklayıp alan seçin)'}
-            className={`w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 cursor-pointer ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 cursor-pointer ${
               palettePickMode
                 ? 'bg-[#E3010B] text-white border-[#E3010B]'
                 : 'text-[#14181F] bg-white border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B]'
@@ -130,16 +142,16 @@ export function TopBar({
             <Palette className="w-4 h-4" />
           </button>
 
-          {/* Circular Refresh button (Aktualisierung button yuvarlak!) */}
+          {/* Circular Refresh button */}
           <button
             type="button"
             onClick={onRefreshAll}
             disabled={isRefreshing}
             title={t.refreshBtn}
             aria-label={t.refreshBtn}
-            className="w-10 h-10 rounded-full inline-flex items-center justify-center text-[#14181F] bg-white border border-[#E2E5E9] hover:bg-[#F1F3F6] hover:border-[#14181F] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-full inline-flex items-center justify-center text-[#14181F] bg-white border border-[#E2E5E9] hover:bg-[#F1F3F6] hover:border-[#14181F] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
           >
-            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
           </button>
 
           {/* Global Save (Speichern + GitHub Sync) button with rounded corners */}
@@ -148,7 +160,8 @@ export function TopBar({
             onClick={onSaveAll}
             disabled={isSaving}
             title={`${t.saveBtn} + ${t.githubSyncLabel}`}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+            aria-label={t.saveBtn}
+            className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2 inline-flex items-center justify-center sm:gap-1.5 text-xs font-semibold text-white rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
               hasUnsavedChanges
                 ? 'bg-[#E3010B] hover:bg-[#B80009]'
                 : 'bg-[#14181F] hover:bg-[#E3010B]'
@@ -162,10 +175,20 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenLoginModal}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title={user ? ROLE_LABELS[lang][currentRole] : ROLE_LABELS[lang].guest}
+            aria-label={user ? ROLE_LABELS[lang][currentRole] : ROLE_LABELS[lang].guest}
+            className="relative w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-2 inline-flex items-center justify-center sm:gap-1.5 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogIn className="w-3.5 h-3.5 text-[#E3010B]" />
-            <span>{user ? ROLE_LABELS[lang][currentRole] : ROLE_LABELS[lang].guest}</span>
+            {user && (
+              <span
+                aria-hidden="true"
+                className="sm:hidden absolute top-1 end-1 w-1.5 h-1.5 rounded-full bg-[#15803D]"
+              />
+            )}
+            <span className="hidden sm:inline">
+              {user ? ROLE_LABELS[lang][currentRole] : ROLE_LABELS[lang].guest}
+            </span>
           </button>
 
           {user && (

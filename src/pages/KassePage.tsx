@@ -42,7 +42,7 @@ interface KassePageProps {
   privateConfig: PrivateConfig;
   onAddTransaction: (
     data: Omit<CashTransaction, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
-  ) => Promise<void>;
+  ) => Promise<CashTransaction | null>;
   onDeleteTransaction: (tx: CashTransaction) => Promise<void>;
   onSaveReceipt: (
     tx: CashTransaction,
@@ -109,11 +109,15 @@ export function KassePage({
   const [memberId, setMemberId] = useState('');
   const [notes, setNotes] = useState('');
   const [receiptNo, setReceiptNo] = useState('');
-  const [openCameraAfterSave, setOpenCameraAfterSave] = useState(false);
+  const [draftReceipt, setDraftReceipt] = useState<{ dataUrl: string; fileName: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [cameraTx, setCameraTx] = useState<CashTransaction | null>(null);
-  const [pickReceiptModalOpen, setPickReceiptModalOpen] = useState(false);
+  const [cameraMode, setCameraMode] = useState<
+    | { kind: 'tx'; tx: CashTransaction }
+    | { kind: 'draft' }
+    | { kind: 'quick'; defaultCat: TransactionCategory }
+    | null
+  >(null);
 
   const subLabels = SUB_TAB_LABELS[lang];
 
@@ -194,7 +198,7 @@ export function KassePage({
   const openAddModal = (
     type: TransactionType,
     defaultCat?: TransactionCategory,
-    autoCam = false,
+    initialReceipt?: { dataUrl: string; fileName: string } | null,
   ) => {
     setModalType(type);
     const cat = defaultCat || (type === 'income' ? 'tea_house' : 'canteen_expense');
@@ -207,20 +211,11 @@ export function KassePage({
     setMemberId('');
     setNotes('');
     setReceiptNo('');
-    setOpenCameraAfterSave(autoCam);
+    setDraftReceipt(initialReceipt || null);
   };
 
   const handleQuickCameraClick = (defaultExpenseCat: TransactionCategory) => {
-    const candidates =
-      defaultExpenseCat === 'canteen_expense'
-        ? allExpenses.filter((x) => x.category === 'canteen_expense')
-        : allExpenses;
-
-    if (candidates.length === 0) {
-      openAddModal('expense', defaultExpenseCat, true);
-    } else {
-      setPickReceiptModalOpen(true);
-    }
+    setCameraMode({ kind: 'quick', defaultCat: defaultExpenseCat });
   };
 
   const handleCategoryChange = (val: TransactionCategory) => {
@@ -249,8 +244,6 @@ export function KassePage({
     const [yStr, mStr] = date.split('-');
     const txYear = Number(yStr) || year;
     const txMonth = Number(mStr) || 1;
-    const shouldOpenCam = modalType === 'expense' && openCameraAfterSave;
-
     const payload: Omit<CashTransaction, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> = {
       type: modalType,
       category,
@@ -266,14 +259,16 @@ export function KassePage({
       receiptNo: receiptNo.trim(),
     };
 
+    const attachedReceipt = modalType === 'expense' ? draftReceipt : null;
+
     setSubmitting(true);
     try {
-      await onAddTransaction(payload);
-      setModalType(null);
-      if (shouldOpenCam) {
-        // After list refreshes, allow attaching receipt cleanly
-        setPickReceiptModalOpen(true);
+      const created = await onAddTransaction(payload);
+      if (created && attachedReceipt) {
+        await onSaveReceipt(created, attachedReceipt.dataUrl, attachedReceipt.fileName);
       }
+      setDraftReceipt(null);
+      setModalType(null);
     } finally {
       setSubmitting(false);
     }
@@ -420,7 +415,7 @@ export function KassePage({
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setCameraTx(tx)}
+                        onClick={() => setCameraMode({ kind: 'tx', tx })}
                         title={t.receiptCameraBtn}
                         className={`p-1.5 rounded-lg border cursor-pointer ${
                           hasReceipt
@@ -751,71 +746,6 @@ export function KassePage({
         </div>
       )}
 
-      {/* Pick Expense for Camera Modal */}
-      {pickReceiptModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto shadow-xl">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E2E5E9]">
-              <h3 className="text-sm font-bold text-[#14181F] flex items-center gap-2">
-                <Camera className="w-4 h-4 text-[#E3010B]" />
-                {t.receiptCameraBtn}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPickReceiptModalOpen(false)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B68] hover:bg-[#F1F3F6] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPickReceiptModalOpen(false);
-                  openAddModal(
-                    'expense',
-                    subTab === 'tea_house' ? 'canteen_expense' : 'building_expense',
-                    true,
-                  );
-                }}
-                className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                {lang === 'de' ? 'Neue Ausgabe + Kamera' : 'Yeni Çıkış Ekle & Kamera Aç'}
-              </button>
-              <div className="pt-2 divide-y divide-[#E2E5E9]">
-                {allExpenses.slice(0, 15).map((tx) => (
-                  <button
-                    key={tx.id}
-                    type="button"
-                    onClick={() => {
-                      setPickReceiptModalOpen(false);
-                      setCameraTx(tx);
-                    }}
-                    className="w-full py-2.5 px-2 flex items-center justify-between gap-2 text-start hover:bg-[#F8F9FA] rounded-lg cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#14181F] truncate">
-                        {t.txCategories[tx.category]} {tx.description ? `· ${tx.description}` : ''}
-                      </p>
-                      <p className="text-[11px] text-[#525B68] font-mono tabular-nums">
-                        {formatDateDisplay(tx.date, lang)} · -{formatCurrency(tx.amount, lang)}
-                      </p>
-                    </div>
-                    <Camera
-                      className={`w-4 h-4 shrink-0 ${
-                        receiptByTxId[tx.id] ? 'text-[#15803D]' : 'text-[#E3010B]'
-                      }`}
-                    />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Add Income / Expense Modal */}
       {modalType && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -959,22 +889,72 @@ export function KassePage({
                       className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono"
                     />
                   </div>
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDF2F2] border border-[#E3010B]/25 text-xs font-medium text-[#14181F] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={openCameraAfterSave}
-                      onChange={(e) => setOpenCameraAfterSave(e.target.checked)}
-                      className="w-4 h-4 accent-[#E3010B]"
-                    />
-                    <Camera className="w-4 h-4 text-[#E3010B] shrink-0" />
-                    <span>
-                      {lang === 'de'
-                        ? 'Nach dem Speichern direkt Kamera für Beleg-PDF öffnen'
-                        : lang === 'ar'
-                        ? 'فتح الكاميرا مباشرة بعد الحفظ لتصوير الإيصال بصيغة PDF'
-                        : 'Kaydettikten sonra kamera ile makbuz PDF çek'}
-                    </span>
-                  </label>
+                  <div className="rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#14181F] flex items-center gap-1.5">
+                        <Camera className="w-4 h-4 text-[#E3010B]" />
+                        {lang === 'de'
+                          ? 'Beleg / Quittung (vor oder nach dem Speichern)'
+                          : lang === 'ar'
+                          ? 'صورة الإيصال (قبل أو بعد الحفظ)'
+                          : 'Makbuz Fotoğrafı (kayıttan önce veya sonra)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCameraMode({ kind: 'draft' })}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        {draftReceipt
+                          ? lang === 'de'
+                            ? 'Neu aufnehmen'
+                            : lang === 'ar'
+                            ? 'إعادة التصوير'
+                            : 'Yeniden Çek'
+                          : lang === 'de'
+                          ? 'Kamera öffnen'
+                          : lang === 'ar'
+                          ? 'فتح الكاميرا'
+                          : 'Kamera Aç / Yükle'}
+                      </button>
+                    </div>
+
+                    {draftReceipt ? (
+                      <div className="flex items-center gap-3 bg-white border border-[#15803D]/40 rounded-xl p-2">
+                        <img
+                          src={draftReceipt.dataUrl}
+                          alt="Makbuz"
+                          className="w-16 h-16 object-cover rounded-lg border border-[#E2E5E9] shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-semibold text-[#15803D]">
+                            {lang === 'de'
+                              ? 'Belegfoto bereit — wird beim Speichern angehängt'
+                              : lang === 'ar'
+                              ? 'تم تجهيز الصورة — سيتم إرفاقها عند الحفظ'
+                              : 'Makbuz hazır — Kaydet dediğinizde eklenecek'}
+                          </p>
+                          <p className="text-[11px] text-[#525B68] truncate">{draftReceipt.fileName}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDraftReceipt(null)}
+                          title={t.deleteBtn}
+                          className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#525B68]">
+                        {lang === 'de'
+                          ? 'Sie können den Beleg sofort fotografieren oder erst speichern und später über das Kamera-Symbol hinzufügen.'
+                          : lang === 'ar'
+                          ? 'يمكنك التصوير الآن قبل الحفظ أو لاحقاً من أيقونة الكاميرا بجانب المصروف.'
+                          : 'İsterseniz şimdi kaydetmeden önce fotoğraf çekin, isterseniz kaydettikten sonra satırdaki kamera simgesinden ekleyin.'}
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1025,15 +1005,30 @@ export function KassePage({
         </div>
       )}
 
-      {/* Camera Receipt Scan -> PDF Modal */}
-      {cameraTx && (
+      {/* Camera Receipt Scan -> PDF Modal (supports draft before save & saved rows after save) */}
+      {cameraMode && (
         <ReceiptCameraModal
           t={t}
           lang={lang}
-          transaction={cameraTx}
-          existingImageUrl={receiptByTxId[cameraTx.id]?.imageDataUrl}
-          onClose={() => setCameraTx(null)}
-          onSaveReceipt={(dataUrl, fileName) => onSaveReceipt(cameraTx, dataUrl, fileName)}
+          transaction={cameraMode.kind === 'tx' ? cameraMode.tx : null}
+          draftMode={cameraMode.kind !== 'tx'}
+          existingImageUrl={
+            cameraMode.kind === 'tx'
+              ? receiptByTxId[cameraMode.tx.id]?.imageDataUrl
+              : cameraMode.kind === 'draft'
+              ? draftReceipt?.dataUrl
+              : undefined
+          }
+          onClose={() => setCameraMode(null)}
+          onSaveReceipt={async (dataUrl, fileName) => {
+            if (cameraMode.kind === 'tx') {
+              await onSaveReceipt(cameraMode.tx, dataUrl, fileName);
+            } else if (cameraMode.kind === 'draft') {
+              setDraftReceipt({ dataUrl, fileName });
+            } else if (cameraMode.kind === 'quick') {
+              openAddModal('expense', cameraMode.defaultCat, { dataUrl, fileName });
+            }
+          }}
         />
       )}
     </div>

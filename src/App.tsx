@@ -22,7 +22,11 @@ import { ExcelTabBar, type ExcelTabItem } from './components/ExcelTabBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { PageOrderModal } from './components/PageOrderModal';
 import { PaletteDrawer } from './components/PaletteDrawer';
-import { RoleLoginModal } from './components/RoleLoginModal';
+import {
+  RoleLoginModal,
+  type RequestableRole,
+  type RequestWithCredentialsInput,
+} from './components/RoleLoginModal';
 import { TopBar } from './components/TopBar';
 import { TRANSLATIONS } from './i18n';
 import {
@@ -1273,32 +1277,34 @@ export default function App() {
   const currentEmailLower = (user?.email || '').trim().toLowerCase();
 
   useEffect(() => {
-    if (!authReady || !currentUid || !currentVerified) return;
+    if (!authReady || !currentUid) return;
     if (isOwnerAdminEmail(currentEmailLower)) return;
 
     const unsubs: Array<() => void> = [];
     let isStaffDocPresent = false;
 
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'admins', currentUid),
-        (admSnap) => {
-          if (admSnap.exists()) {
-            isStaffDocPresent = true;
-            const role = (admSnap.data() as AdminUserRecord).role;
-            if (role === 'developer') setCurrentRole('developer');
-            else if (role === 'admin') setCurrentRole('admin');
-            else if (role === 'treasurer' || role === 'kassa') setCurrentRole('treasurer');
-            else setCurrentRole('manager');
-            setMyAccessRequest(null);
-          } else if (isStaffDocPresent) {
-            isStaffDocPresent = false;
-            setCurrentRole('guest');
-          }
-        },
-        () => {},
-      ),
-    );
+    if (currentVerified) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'admins', currentUid),
+          (admSnap) => {
+            if (admSnap.exists()) {
+              isStaffDocPresent = true;
+              const role = (admSnap.data() as AdminUserRecord).role;
+              if (role === 'developer') setCurrentRole('developer');
+              else if (role === 'admin') setCurrentRole('admin');
+              else if (role === 'treasurer' || role === 'kassa') setCurrentRole('treasurer');
+              else setCurrentRole('manager');
+              setMyAccessRequest(null);
+            } else if (isStaffDocPresent) {
+              isStaffDocPresent = false;
+              setCurrentRole('guest');
+            }
+          },
+          () => {},
+        ),
+      );
+    }
 
     unsubs.push(
       onSnapshot(
@@ -1308,7 +1314,7 @@ export default function App() {
           if (reqSnap.exists()) {
             const req = { id: reqSnap.id, ...(reqSnap.data() as Omit<AccessRequest, 'id'>) };
             setMyAccessRequest(req);
-            if (req.status === 'approved') {
+            if (currentVerified && req.status === 'approved') {
               setCurrentRole('member');
             } else {
               setCurrentRole('guest');
@@ -1966,10 +1972,41 @@ export default function App() {
     }
   };
 
-  const handleEmailSignIn = async (email: string, password: string, rememberMe: boolean) => {
+  const resolveLoginEmail = async (identifier: string): Promise<string> => {
+    const trimmed = identifier.trim().toLowerCase();
+    if (trimmed.includes('@')) return trimmed;
+    const cleanUsername = trimmed.replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+    if (cleanUsername.length < 3) {
+      throw new Error(
+        lang === 'de'
+          ? 'Bitte gültigen Benutzernamen oder E-Mail eingeben.'
+          : lang === 'ar'
+          ? 'يرجى إدخال اسم مستخدم أو بريد إلكتروني صحيح.'
+          : 'Lütfen geçerli bir kullanıcı adı veya e-posta girin.',
+      );
+    }
+    const snap = await getDoc(doc(db, 'usernames', cleanUsername));
+    if (!snap.exists()) {
+      throw new Error(
+        lang === 'de'
+          ? 'Dieser Benutzername wurde nicht gefunden.'
+          : lang === 'ar'
+          ? 'اسم المستخدم غير موجود.'
+          : 'Bu kullanıcı adı bulunamadı. E-posta adresinizle giriş yapmayı deneyin.',
+      );
+    }
+    const data = snap.data() as { email?: string };
+    if (!data.email) {
+      throw new Error('Bu kullanıcı adına bağlı e-posta bulunamadı.');
+    }
+    return data.email;
+  };
+
+  const handleEmailSignIn = async (identifier: string, password: string, rememberMe: boolean) => {
     setAuthError(null);
     try {
-      const signedInUser = await signInWithEmail(email, password, rememberMe);
+      const targetEmail = await resolveLoginEmail(identifier);
+      const signedInUser = await signInWithEmail(targetEmail, password, rememberMe);
       await resolveUserRole(signedInUser);
       if (isOwnerAdminEmail(signedInUser.email) && signedInUser.emailVerified) {
         setLoginModalOpen(false);
@@ -1998,10 +2035,79 @@ export default function App() {
     }
   };
 
-  const handlePasswordReset = async (email: string): Promise<boolean> => {
+  const handleRequestWithCredentials = async (
+    input: RequestWithCredentialsInput,
+  ): Promise<boolean> => {
+    setAuthError(null);
+    const cleanUsername = input.username
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '_')
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 32);
+    try {
+      // Ensure username is not already taken before creating Auth account
+      const existingUsername = await getDoc(doc(db, 'usernames', cleanUsername));
+      if (existingUsername.exists()) {
+        setAuthError(
+          lang === 'de'
+            ? 'Dieser Benutzername ist bereits vergeben. Bitte wählen Sie einen anderen.'
+            : lang === 'ar'
+            ? 'اسم المستخدم هذا مستخدم بالفعل. اختر اسماً آخر.'
+            : 'Bu kullanıcı adı zaten alınmış. Lütfen başka bir kullanıcı adı seçin.',
+        );
+        return false;
+      }
+
+      const newUser = await registerWithEmail(
+        input.email,
+        input.password,
+        input.displayName,
+        input.rememberMe,
+      );
+
+      await setDoc(doc(db, 'usernames', cleanUsername), {
+        username: cleanUsername,
+        email: input.email.trim().toLowerCase(),
+        uid: newUser.uid,
+        createdAt: serverTimestamp(),
+      });
+
+      await setDoc(doc(db, 'accessRequests', newUser.uid), {
+        uid: newUser.uid,
+        email: input.email.trim().toLowerCase(),
+        username: cleanUsername,
+        displayName: input.displayName.trim().slice(0, 120),
+        note: input.note.trim().slice(0, 500),
+        requestedRole: input.requestedRole,
+        requestedPages: input.requestedPages,
+        status: 'pending' as const,
+        allowedPages: [] as PermissionPage[],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      setUser(newUser);
+      showToast(
+        lang === 'de'
+          ? 'Login-Anfrage gesendet! Bitte E-Mail bestätigen und auf Freigabe warten.'
+          : lang === 'ar'
+          ? 'تم إرسال طلب الدخول! يرجى تأكيد البريد الإلكتروني وانتظار الموافقة.'
+          : 'Giriş talebiniz onay için gönderildi! E-postanızı doğrulayıp onay bekleyebilirsiniz.',
+        'info',
+      );
+      return true;
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+      return false;
+    }
+  };
+
+  const handlePasswordReset = async (identifier: string): Promise<boolean> => {
     setAuthError(null);
     try {
-      await sendResetPasswordEmail(email);
+      const targetEmail = await resolveLoginEmail(identifier);
+      await sendResetPasswordEmail(targetEmail);
       return true;
     } catch (err) {
       setAuthError(friendlyAuthError(err));
@@ -2043,15 +2149,32 @@ export default function App() {
     displayName: string,
     note: string,
     requestedPages: PermissionPage[],
+    requestedRole: RequestableRole = 'member',
+    username?: string,
   ) => {
     if (!user) return;
     try {
+      const cleanUsername = username
+        ? username.trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '').slice(0, 32)
+        : '';
+      if (cleanUsername.length >= 3) {
+        const snap = await getDoc(doc(db, 'usernames', cleanUsername));
+        if (!snap.exists()) {
+          await setDoc(doc(db, 'usernames', cleanUsername), {
+            username: cleanUsername,
+            email: (user.email || '').toLowerCase(),
+            uid: user.uid,
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
       const payload = {
         uid: user.uid,
         email: (user.email || '').toLowerCase(),
+        ...(cleanUsername.length >= 3 ? { username: cleanUsername } : {}),
         displayName: displayName.slice(0, 120),
         note: note.slice(0, 500),
-        requestedRole: 'member',
+        requestedRole,
         requestedPages,
         status: 'pending' as const,
         allowedPages: [] as PermissionPage[],
@@ -2071,9 +2194,9 @@ export default function App() {
     allowedPages: PermissionPage[],
     permMatrix?: PagePermissionMap,
     canApproveLogins = false,
+    grantedRole: 'member' | 'manager' | 'treasurer' | 'admin' = 'member',
   ) => {
     if (!isSuperAdmin && !isDesignatedApprover) return;
-    // Keep Firestore allowedPages strictly within deployed rule whitelist
     const ruleSafePages = allowedPages.filter((p) =>
       ['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'].includes(p),
     );
@@ -2081,9 +2204,36 @@ export default function App() {
       if (isSuperAdmin) {
         await updateDoc(doc(db, 'accessRequests', req.uid), {
           status: 'approved',
+          requestedRole: grantedRole,
           allowedPages: ruleSafePages,
           updatedAt: serverTimestamp(),
         });
+        if (grantedRole === 'manager' || grantedRole === 'treasurer' || grantedRole === 'admin') {
+          const existingAdmin = staffAdmins.find((a) => a.uid === req.uid);
+          if (existingAdmin) {
+            await updateDoc(doc(db, 'admins', req.uid), {
+              email: req.email.trim().toLowerCase(),
+              displayName: req.displayName.slice(0, 120),
+              role: grantedRole,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(doc(db, 'admins', req.uid), {
+              uid: req.uid,
+              email: req.email.trim().toLowerCase(),
+              displayName: req.displayName.slice(0, 120),
+              role: grantedRole,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          // If downgraded back to member, remove from staff admins if present
+          const existingAdmin = staffAdmins.find((a) => a.uid === req.uid);
+          if (existingAdmin) {
+            await deleteDoc(doc(db, 'admins', req.uid)).catch(() => {});
+          }
+        }
       }
       if (permMatrix) {
         handleSaveCustomPermission(req.email, {
@@ -2096,11 +2246,11 @@ export default function App() {
         });
       }
       recordRevision(
-        lang === 'de' ? 'Mitglied freigegeben' : 'Üye Onaylandı',
-        `${req.displayName} (${req.email})`,
+        lang === 'de' ? 'Zugang freigegeben' : 'Giriş Onaylandı',
+        `${req.displayName} (${req.username ? `@${req.username} · ` : ''}${req.email}) → ${grantedRole}`,
       );
       await loadPrivateData(year);
-      showToast(`${req.displayName} onaylandı.`);
+      showToast(`${req.displayName} (${grantedRole}) onaylandı.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
     }
@@ -2689,8 +2839,8 @@ export default function App() {
   // CRUD: Cash Transactions
   const handleAddTransaction = async (
     data: Omit<CashTransaction, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
-  ) => {
-    if (!user || !isTreasurerOrAbove) return;
+  ): Promise<CashTransaction | null> => {
+    if (!user || !isTreasurerOrAbove) return null;
     const id = makeSafeId('tx');
     try {
       await setDoc(doc(db, 'transactions', id), {
@@ -2713,8 +2863,14 @@ export default function App() {
       await loadPrivateData(year);
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
+      return {
+        ...data,
+        id,
+        createdBy: user.uid,
+      };
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `transactions/${id}`);
+      return null;
     }
   };
 
@@ -3228,7 +3384,7 @@ export default function App() {
   })();
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#ECEFF3] text-[#14181F] pb-16 md:pb-0">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#ECEFF3] text-[#14181F] pb-16 md:pb-0">
       {activeTabStyles && <style>{activeTabStyles}</style>}
       <TopBar
         t={t}
@@ -3281,7 +3437,7 @@ export default function App() {
         data-sheet-page={activeTab}
         style={pageBgStyle}
         onClickCapture={handlePickAreaOnCanvas}
-        className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-6 py-6 lg:py-8 bg-[#F8F9FA] relative"
+        className="flex-1 w-full min-w-0 max-w-[1440px] mx-auto px-3 sm:px-4 lg:px-6 py-5 sm:py-6 lg:py-8 bg-[#F8F9FA] relative"
       >
         {renderContent()}
       </main>
@@ -3351,6 +3507,7 @@ export default function App() {
           onGoogleRedirectSignIn={handleGoogleRedirectSignIn}
           onEmailSignIn={handleEmailSignIn}
           onEmailRegister={handleEmailRegister}
+          onRequestWithCredentials={handleRequestWithCredentials}
           onPasswordReset={handlePasswordReset}
           onResendVerification={handleResendVerification}
           onRefreshVerification={handleRefreshVerification}

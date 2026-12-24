@@ -18,6 +18,12 @@
 }
 
 @layer base {
+  html, body {
+    overflow-x: clip;
+    max-width: 100%;
+    overscroll-behavior-x: none;
+  }
+
   html {
     font-family: var(--font-sans);
     color: var(--color-ink);
