@@ -2,18 +2,24 @@ import { useState } from 'react';
 import { ArrowDown, ArrowUp, RotateCcw, X } from 'lucide-react';
 import {
   DEFAULT_COMMITTEE_ORDER,
+  DEFAULT_HOME_SUB_ORDER,
   DEFAULT_KASSE_SUB_ORDER,
+  DEFAULT_MEMBERS_SUB_ORDER,
   DEFAULT_TAB_ORDER,
   moveArrayItem,
 } from '../lib/order';
-import type { CommitteeGroup, KasseSubTab, Language, NavTab } from '../types';
+import type { CommitteeGroup, HomeSubTab, KasseSubTab, Language, MembersSubTab, NavTab } from '../types';
 
 interface PageOrderModalProps {
   lang: Language;
   tabOrder: NavTab[];
+  homeSubOrder: HomeSubTab[];
+  membersSubOrder: MembersSubTab[];
   kasseSubOrder: KasseSubTab[];
   committeeOrder: CommitteeGroup[];
   onChangeTabOrder: (next: NavTab[]) => void;
+  onChangeHomeSubOrder: (next: HomeSubTab[]) => void;
+  onChangeMembersSubOrder: (next: MembersSubTab[]) => void;
   onChangeKasseSubOrder: (next: KasseSubTab[]) => void;
   onChangeCommitteeOrder: (next: CommitteeGroup[]) => void;
   onClose: () => void;
@@ -34,6 +40,19 @@ const TAB_LABELS: Record<NavTab, Record<Language, string>> = {
   access: { tr: 'Roller & Onay', de: 'Rollen & Login', ar: 'الصلاحيات' },
 };
 
+const HOME_SUB_LABELS: Record<HomeSubTab, Record<Language, string>> = {
+  board: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'لوحة الإعلانات' },
+  prayers: { tr: 'Namaz Vakitleri', de: 'Gebetszeiten', ar: 'أوقات الصلاة' },
+  religious: { tr: 'Dini Ay ve Günler', de: 'Religiöse Tage', ar: 'الأيام الدينية' },
+  association: { tr: 'Dernek Faaliyetleri', de: 'Vereinsaktivitäten', ar: 'أنشطة الجمعية' },
+  gallery: { tr: 'Resim Galerisi', de: 'Bildergalerie', ar: 'معرض الصور' },
+};
+
+const MEMBERS_SUB_LABELS: Record<MembersSubTab, Record<Language, string>> = {
+  list: { tr: 'Üye Listesi', de: 'Mitgliederliste', ar: 'قائمة الأعضاء' },
+  profile: { tr: 'Profilim', de: 'Mein Profil', ar: 'ملفي الشخصي' },
+};
+
 const KASSE_SUB_LABELS: Record<KasseSubTab, Record<Language, string>> = {
   all: { tr: 'Genel Özet', de: 'Übersicht', ar: 'ملخص عام' },
   tea_house: { tr: 'Çay Ocağı', de: 'Teehaus', ar: 'المقهى' },
@@ -41,7 +60,9 @@ const KASSE_SUB_LABELS: Record<KasseSubTab, Record<Language, string>> = {
   contribution_cash: { tr: 'Elden Aidat', de: 'Beitrag Bar', ar: 'اشتراك نقدي' },
   donation: { tr: 'Bağış', de: 'Spende', ar: 'التبرعات' },
   expenses: { tr: 'Genel Çıkışlar', de: 'Ausgaben', ar: 'المصروفات' },
+  finanzamt: { tr: 'Finanzamt', de: 'Finanzamt', ar: 'مصلحة الضرائب' },
   reports: { tr: 'Vergi / PDF', de: 'Steuer / PDF', ar: 'الضرائب / PDF' },
+  stats: { tr: 'İstatistik', de: 'Statistik', ar: 'الإحصائيات' },
 };
 
 const COMMITTEE_LABELS: Record<CommitteeGroup, Record<Language, string>> = {
@@ -53,14 +74,18 @@ const COMMITTEE_LABELS: Record<CommitteeGroup, Record<Language, string>> = {
 export function PageOrderModal({
   lang,
   tabOrder,
+  homeSubOrder,
+  membersSubOrder,
   kasseSubOrder,
   committeeOrder,
   onChangeTabOrder,
+  onChangeHomeSubOrder,
+  onChangeMembersSubOrder,
   onChangeKasseSubOrder,
   onChangeCommitteeOrder,
   onClose,
 }: PageOrderModalProps) {
-  const [section, setSection] = useState<'tabs' | 'kasse' | 'committees'>('tabs');
+  const [section, setSection] = useState<'tabs' | 'home' | 'members' | 'kasse' | 'committees'>('tabs');
 
   const renderList = <T extends string>(
     items: T[],
@@ -117,9 +142,17 @@ export function PageOrderModal({
     </div>
   );
 
+  const navItems: Array<{ key: typeof section; label: string }> = [
+    { key: 'tabs', label: lang === 'de' ? 'Hauptseiten' : lang === 'ar' ? 'الرئيسية' : 'Ana Sayfalar' },
+    { key: 'home', label: lang === 'de' ? 'Start-Tabs' : lang === 'ar' ? 'تبويبات الرئيسية' : 'Anasayfa' },
+    { key: 'members', label: lang === 'de' ? 'Mitglieder' : lang === 'ar' ? 'الأعضاء' : 'Üyeler' },
+    { key: 'kasse', label: lang === 'de' ? 'Kasse' : lang === 'ar' ? 'الصندوق' : 'Kasa' },
+    { key: 'committees', label: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'الإدارة' : 'Yönetim' },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+      <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9] shrink-0">
           <h2 className="text-base font-bold text-[#14181F]">
             {lang === 'de'
@@ -137,39 +170,28 @@ export function PageOrderModal({
           </button>
         </div>
 
-        <div className="px-6 pt-4 flex gap-1.5 border-b border-[#E2E5E9] pb-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => setSection('tabs')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-              section === 'tabs' ? 'bg-[#E3010B] text-white' : 'bg-[#F1F3F6] text-[#525B68]'
-            }`}
-          >
-            {lang === 'de' ? 'Hauptseiten' : lang === 'ar' ? 'الرئيسية' : 'Ana Sayfalar'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('kasse')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-              section === 'kasse' ? 'bg-[#E3010B] text-white' : 'bg-[#F1F3F6] text-[#525B68]'
-            }`}
-          >
-            {lang === 'de' ? 'Kasse-Unterseiten' : lang === 'ar' ? 'أقسام الصندوق' : 'Kasa Alt Sayfaları'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('committees')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-              section === 'committees' ? 'bg-[#E3010B] text-white' : 'bg-[#F1F3F6] text-[#525B68]'
-            }`}
-          >
-            {lang === 'de' ? 'Vorstand-Bereiche' : lang === 'ar' ? 'أقسام الإدارة' : 'Yönetim Bölümleri'}
-          </button>
+        <div className="px-4 sm:px-6 pt-3 flex flex-wrap gap-1.5 border-b border-[#E2E5E9] pb-3 shrink-0">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setSection(item.key)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+                section === item.key ? 'bg-[#E3010B] text-white' : 'bg-[#F1F3F6] text-[#525B68] hover:text-[#14181F]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         <div className="p-6 overflow-y-auto flex-1">
           {section === 'tabs' &&
             renderList(tabOrder, TAB_LABELS, onChangeTabOrder, DEFAULT_TAB_ORDER)}
+          {section === 'home' &&
+            renderList(homeSubOrder, HOME_SUB_LABELS, onChangeHomeSubOrder, DEFAULT_HOME_SUB_ORDER)}
+          {section === 'members' &&
+            renderList(membersSubOrder, MEMBERS_SUB_LABELS, onChangeMembersSubOrder, DEFAULT_MEMBERS_SUB_ORDER)}
           {section === 'kasse' &&
             renderList(kasseSubOrder, KASSE_SUB_LABELS, onChangeKasseSubOrder, DEFAULT_KASSE_SUB_ORDER)}
           {section === 'committees' &&

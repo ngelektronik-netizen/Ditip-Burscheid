@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Building2,
   Calendar,
   Check,
@@ -13,9 +12,13 @@ import {
   MapPin,
   Megaphone,
   Moon,
+  Pencil,
   Phone,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import { CommunityCalendar } from '../components/CommunityCalendar';
 import { QiblaCompass } from '../components/QiblaCompass';
@@ -23,6 +26,7 @@ import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPal
 import type { Translations } from '../i18n';
 import { compressImageFileToDataUrl, formatDateDisplay } from '../lib/format';
 import { getDaysRemaining, type ReligiousDayItem } from '../lib/islamic';
+import { DEFAULT_HOME_SUB_ORDER, mergeOrderWithDefaults } from '../lib/order';
 import type { AppThemeMap } from '../lib/theme';
 import { getAreaInlineStyle } from '../lib/theme';
 import type {
@@ -30,8 +34,10 @@ import type {
   CommunityEvent,
   GalleryPhoto,
   GitHubSyncStatus,
+  HomeSubTab,
   Language,
   NavTab,
+  NotifyChannels,
   PrayerTimes,
   PrivateConfig,
   PublicConfig,
@@ -41,7 +47,7 @@ import { AssociationPage } from './AssociationPage';
 import { BoardPage } from './BoardPage';
 import { GalleryPage } from './GalleryPage';
 
-export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'gallery';
+export type { HomeSubTab };
 
 export interface HomeHeroMedia {
   dataUrl: string;
@@ -49,6 +55,10 @@ export interface HomeHeroMedia {
   scale: number;
   fit: 'cover' | 'contain';
   posY: number;
+  opacity?: number;
+  rightLogoDataUrl?: string;
+  heroExtraText?: string;
+  heroKicker?: string;
 }
 
 interface HomePageProps {
@@ -72,12 +82,13 @@ interface HomePageProps {
   canEditGallery?: boolean;
   heroMedia?: HomeHeroMedia | null;
   onChangeHeroMedia?: (next: HomeHeroMedia | null) => void;
-  onNavigate: (tab: NavTab) => void;
+  onNavigate?: (tab: NavTab) => void;
+  homeSubOrder?: HomeSubTab[];
   // Handlers for integrated sub-pages
   onSaveAnnouncement: (
     data: Omit<Announcement, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
     editId?: string,
-    notifyMembers?: boolean,
+    notifyChannels?: NotifyChannels,
   ) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
   onTogglePin: (item: Announcement) => Promise<void>;
@@ -156,7 +167,7 @@ export function HomePage({
   canEditGallery = false,
   heroMedia,
   onChangeHeroMedia,
-  onNavigate,
+  homeSubOrder,
   onSaveAnnouncement,
   onDeleteAnnouncement,
   onTogglePin,
@@ -176,8 +187,24 @@ export function HomePage({
   const [subTab, setSubTab] = useState<HomeSubTab>(initialSubTab || 'board');
   const [copiedIban, setCopiedIban] = useState(false);
   const [showMediaControls, setShowMediaControls] = useState(false);
+  const [showHeroEditor, setShowHeroEditor] = useState(false);
+  const [savingHeroText, setSavingHeroText] = useState(false);
+  const [draftKicker, setDraftKicker] = useState('');
+  const [draftClubName, setDraftClubName] = useState('');
+  const [draftLegalName, setDraftLegalName] = useState('');
+  const [draftStreet, setDraftStreet] = useState('');
+  const [draftPostalCity, setDraftPostalCity] = useState('');
+  const [draftPhone, setDraftPhone] = useState('');
+  const [draftEmail, setDraftEmail] = useState('');
+  const [draftExtraText, setDraftExtraText] = useState('');
   const heroInputRef = useRef<HTMLInputElement>(null);
+  const rightLogoInputRef = useRef<HTMLInputElement>(null);
   const subSectionRef = useRef<HTMLDivElement>(null);
+
+  const orderedSubTabs = useMemo(
+    () => mergeOrderWithDefaults(homeSubOrder, DEFAULT_HOME_SUB_ORDER),
+    [homeSubOrder],
+  );
 
   useEffect(() => {
     if (subTabTrigger && initialSubTab) {
@@ -193,6 +220,18 @@ export function HomePage({
     }, 40);
   };
 
+  const makeHeroBase = (): HomeHeroMedia => ({
+    dataUrl: heroMedia?.dataUrl ?? '',
+    height: heroMedia?.height ?? 260,
+    scale: heroMedia?.scale ?? 100,
+    fit: heroMedia?.fit ?? 'cover',
+    posY: heroMedia?.posY ?? 50,
+    opacity: heroMedia?.opacity ?? 22,
+    ...(heroMedia?.rightLogoDataUrl ? { rightLogoDataUrl: heroMedia.rightLogoDataUrl } : {}),
+    ...(heroMedia?.heroExtraText ? { heroExtraText: heroMedia.heroExtraText } : {}),
+    ...(heroMedia?.heroKicker ? { heroKicker: heroMedia.heroKicker } : {}),
+  });
+
   const handleHeroFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -200,11 +239,9 @@ export function HomePage({
     try {
       const dataUrl = await compressImageFileToDataUrl(file, 1400, 1000, 0.84);
       onChangeHeroMedia({
+        ...makeHeroBase(),
         dataUrl,
-        height: heroMedia?.height ?? 340,
-        scale: heroMedia?.scale ?? 100,
-        fit: heroMedia?.fit ?? 'cover',
-        posY: heroMedia?.posY ?? 50,
+        opacity: heroMedia?.opacity ?? 22,
       });
       setShowMediaControls(true);
     } catch {
@@ -212,16 +249,99 @@ export function HomePage({
     }
   };
 
-  const updateHeroMedia = (patch: Partial<HomeHeroMedia>) => {
-    if (!heroMedia || !onChangeHeroMedia) return;
-    onChangeHeroMedia({ ...heroMedia, ...patch });
+  const handleRightLogoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onChangeHeroMedia) return;
+    try {
+      const logoUrl = await compressImageFileToDataUrl(file, 640, 640, 0.86);
+      onChangeHeroMedia({
+        ...makeHeroBase(),
+        rightLogoDataUrl: logoUrl,
+      });
+    } catch {
+      // ignore invalid image
+    }
   };
 
-  const showRightHeroSlot = Boolean(heroMedia) || (canEdit && Boolean(onChangeHeroMedia));
+  const handleResetRightLogo = () => {
+    if (!heroMedia || !onChangeHeroMedia) return;
+    const next: HomeHeroMedia = { ...makeHeroBase() };
+    delete next.rightLogoDataUrl;
+    if (!next.dataUrl && !next.heroExtraText && !next.heroKicker) {
+      onChangeHeroMedia(null);
+    } else {
+      onChangeHeroMedia(next);
+    }
+  };
+
+  const handleRemoveBackground = () => {
+    if (!heroMedia || !onChangeHeroMedia) return;
+    setShowMediaControls(false);
+    const next: HomeHeroMedia = { ...makeHeroBase(), dataUrl: '' };
+    if (!next.rightLogoDataUrl && !next.heroExtraText && !next.heroKicker) {
+      onChangeHeroMedia(null);
+    } else {
+      onChangeHeroMedia(next);
+    }
+  };
+
+  const openHeroEditor = () => {
+    if (showHeroEditor) {
+      setShowHeroEditor(false);
+      return;
+    }
+    setDraftKicker(heroMedia?.heroKicker ?? t.homeWelcomeKicker);
+    setDraftClubName(config.clubName);
+    setDraftLegalName(config.legalName);
+    setDraftStreet(config.street);
+    setDraftPostalCity(config.postalCity);
+    setDraftPhone(config.phone);
+    setDraftEmail(config.publicEmail || '');
+    setDraftExtraText(heroMedia?.heroExtraText || '');
+    setShowHeroEditor(true);
+  };
+
+  const handleSaveHeroText = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingHeroText(true);
+    try {
+      await onSavePublicConfig({
+        ...config,
+        clubName: draftClubName.trim() || config.clubName,
+        legalName: draftLegalName.trim() || config.legalName,
+        street: draftStreet.trim() || config.street,
+        postalCity: draftPostalCity.trim() || config.postalCity,
+        phone: draftPhone.trim() || config.phone,
+        publicEmail: draftEmail.trim(),
+      });
+      if (onChangeHeroMedia) {
+        const cleanKicker = draftKicker.trim().slice(0, 120);
+        const cleanExtra = draftExtraText.trim().slice(0, 400);
+        const next: HomeHeroMedia = {
+          ...makeHeroBase(),
+          heroKicker: cleanKicker,
+          heroExtraText: cleanExtra,
+        };
+        if (!next.dataUrl && !next.rightLogoDataUrl && !cleanKicker && !cleanExtra) {
+          onChangeHeroMedia(null);
+        } else {
+          onChangeHeroMedia(next);
+        }
+      }
+      setShowHeroEditor(false);
+    } finally {
+      setSavingHeroText(false);
+    }
+  };
+
+  const updateHeroMedia = (patch: Partial<HomeHeroMedia>) => {
+    if (!onChangeHeroMedia) return;
+    onChangeHeroMedia({ ...makeHeroBase(), ...patch });
+  };
 
   const headerStyle = getAreaInlineStyle(themeMap, 'home', 'header');
   const cardStyle = getAreaInlineStyle(themeMap, 'home', 'card');
-  const btnStyle = getAreaInlineStyle(themeMap, 'home', 'button');
 
   const nextPrayerKey = useMemo(() => {
     const now = new Date();
@@ -247,264 +367,471 @@ export function HomePage({
 
   return (
     <div className="space-y-6">
-      {/* Institutional Hero Split */}
+      {/* Full-Width Centered Institutional Hero Banner Strip */}
       <section
         style={headerStyle}
-        className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch"
+        className="relative bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
       >
-        <div
-          className={`${
-            showRightHeroSlot ? 'lg:col-span-6' : 'lg:col-span-12'
-          } min-w-0 p-4 sm:p-8 lg:p-10 flex flex-col justify-between gap-5 sm:gap-6`}
-        >
-          <div className="space-y-4 sm:space-y-5 min-w-0">
-            <div className="flex items-center justify-between gap-3 sm:gap-4 min-w-0">
-              <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+        {heroMedia?.dataUrl && (
+          <img
+            src={heroMedia.dataUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none transition-opacity duration-150"
+            style={{
+              objectFit: heroMedia.fit || 'cover',
+              objectPosition: `50% ${heroMedia.posY ?? 50}%`,
+              transform: `scale(${(heroMedia.scale ?? 100) / 100})`,
+              opacity: Math.max(0, Math.min(100, heroMedia.opacity ?? 22)) / 100,
+            }}
+          />
+        )}
+
+        <input
+          ref={heroInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleHeroFile}
+          className="hidden"
+        />
+        <input
+          ref={rightLogoInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleRightLogoFile}
+          className="hidden"
+        />
+
+        <div className="relative z-10 min-w-0 px-4 sm:px-8 lg:px-10 py-6 sm:py-8 flex flex-col gap-5">
+          {/* Top symmetrical row: Left DITIB logo | Centered Info | Right Uploadable Mosque Logo */}
+          <div className="grid grid-cols-1 md:grid-cols-[140px_1fr_140px] lg:grid-cols-[160px_1fr_160px] items-center gap-4 sm:gap-6 min-w-0">
+            {/* Mobile logos flanking row & desktop left logo */}
+            <div className="flex items-center justify-between md:justify-start gap-4">
+              <img
+                src="/assets/ditib-logo.png"
+                alt="DITIB Logo"
+                className="h-12 sm:h-16 md:h-[72px] w-auto object-contain shrink-0"
+                referrerPolicy="no-referrer"
+              />
+              {/* Mobile-only right logo */}
+              <div className="md:hidden relative group shrink-0">
                 <img
-                  src="/assets/ditib-logo.png"
-                  alt="DITIB Logo"
-                  className="h-12 sm:h-16 w-auto object-contain shrink-0"
+                  src={heroMedia?.rightLogoDataUrl || '/assets/ditib-mosque-red.png'}
+                  alt=""
+                  className="h-12 sm:h-16 w-auto max-w-[110px] object-contain select-none"
                   referrerPolicy="no-referrer"
                 />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium opacity-75">{t.homeWelcomeKicker}</p>
-                  <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight leading-tight break-words">
-                    {config.clubName}
-                  </h1>
-                </div>
+                {canEdit && onChangeHeroMedia && (
+                  <button
+                    type="button"
+                    onClick={() => rightLogoInputRef.current?.click()}
+                    title={lang === 'de' ? 'Logo hochladen / ändern' : lang === 'ar' ? 'رفع الشعار' : 'Sağ logoyu yükle / değiştir'}
+                    className="absolute -bottom-1 -end-1 p-1.5 rounded-full bg-white border border-[#E2E5E9] shadow-sm text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" />
+                  </button>
+                )}
               </div>
-              <img
-                src="/assets/ditib-mosque-red.png"
-                alt=""
-                aria-hidden="true"
-                className="hidden sm:block h-14 md:h-16 w-auto object-contain shrink-0 select-none"
-              />
             </div>
 
-            <div className="space-y-1.5 pt-4 border-t border-[#E2E5E9]">
-              <p className="text-base sm:text-lg font-semibold">{config.legalName}</p>
-              <p className="text-sm opacity-80 flex items-center gap-2">
+            {/* Centered Text Block */}
+            <div className="text-center flex flex-col items-center gap-1.5 min-w-0">
+              <p className="text-xs sm:text-sm font-medium opacity-75">
+                {heroMedia?.heroKicker?.trim() || t.homeWelcomeKicker}
+              </p>
+              <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight leading-tight break-words">
+                {config.clubName}
+              </h1>
+              <p className="text-sm sm:text-lg font-semibold mt-1">{config.legalName}</p>
+              <p className="text-xs sm:text-sm opacity-85 flex flex-wrap items-center justify-center gap-1.5">
                 <MapPin className="w-4 h-4 shrink-0 text-[#E3010B]" />
                 <span>
                   {config.street}, {config.postalCity}
                 </span>
               </p>
-              <p className="text-sm font-medium flex items-center gap-2">
-                <Phone className="w-4 h-4 shrink-0 text-[#E3010B]" />
-                <a
-                  href={`tel:${config.phone.replace(/\s+/g, '')}`}
-                  className="hover:text-[#E3010B] transition-colors font-mono tabular-nums"
-                  dir="ltr"
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs sm:text-sm font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  <Phone className="w-4 h-4 shrink-0 text-[#E3010B]" />
+                  <a
+                    href={`tel:${config.phone.replace(/\s+/g, '')}`}
+                    className="hover:text-[#E3010B] transition-colors font-mono tabular-nums"
+                    dir="ltr"
+                  >
+                    {t.phoneLabel}: {config.phone}
+                  </a>
+                </span>
+                {config.publicEmail?.trim() && (
+                  <span className="inline-flex items-center gap-1.5" dir="ltr">
+                    <Mail className="w-4 h-4 shrink-0 text-[#E3010B]" />
+                    <a
+                      href={`mailto:${config.publicEmail.trim()}`}
+                      className="hover:text-[#E3010B] transition-colors break-all"
+                    >
+                      {config.publicEmail.trim()}
+                    </a>
+                  </span>
+                )}
+              </div>
+              {heroMedia?.heroExtraText?.trim() && (
+                <p className="text-xs sm:text-sm opacity-85 whitespace-pre-line max-w-2xl pt-1 leading-relaxed">
+                  {heroMedia.heroExtraText.trim()}
+                </p>
+              )}
+            </div>
+
+            {/* Desktop right logo (default red mosque, replaceable via upload) */}
+            <div className="hidden md:flex items-center justify-end relative group shrink-0">
+              <img
+                src={heroMedia?.rightLogoDataUrl || '/assets/ditib-mosque-red.png'}
+                alt=""
+                className="h-16 lg:h-20 w-auto max-w-[155px] object-contain select-none"
+                referrerPolicy="no-referrer"
+              />
+              {canEdit && onChangeHeroMedia && (
+                <button
+                  type="button"
+                  onClick={() => rightLogoInputRef.current?.click()}
+                  title={lang === 'de' ? 'Logo hochladen / ändern' : lang === 'ar' ? 'رفع الشعار' : 'Sağ logoyu yükle / değiştir'}
+                  className="absolute -bottom-2 -end-1 p-1.5 rounded-full bg-white/95 border border-[#E2E5E9] shadow-sm text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
                 >
-                  {t.phoneLabel}: {config.phone}
-                </a>
-              </p>
+                  <Upload className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-2">
-            <button
-              type="button"
-              style={btnStyle}
-              onClick={() => jumpToSubTab('board')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors cursor-pointer"
-            >
-              {SUB_TAB_META.board.label[lang]}
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToSubTab('prayers')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] transition-colors cursor-pointer"
-            >
-              <Compass className="w-4 h-4 text-[#15803D]" />
-              {SUB_TAB_META.prayers.label[lang]}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('members')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] transition-colors cursor-pointer"
-            >
-              {t.navMembers}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('kasse')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] transition-colors cursor-pointer"
-            >
-              {t.navKasse}
-            </button>
-          </div>
-        </div>
+          {/* Admin/Manager Edit Toolbar */}
+          {canEdit && onChangeHeroMedia && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2 border-t border-[#E2E5E9]/70">
+              <button
+                type="button"
+                onClick={openHeroEditor}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                  showHeroEditor
+                    ? 'bg-[#14181F] border-[#14181F] text-white'
+                    : 'bg-white/90 border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6]'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5 text-[#E3010B]" />
+                <span>
+                  {lang === 'de'
+                    ? 'Text & E-Mail bearbeiten'
+                    : lang === 'ar'
+                    ? 'تعديل النص والبريد'
+                    : 'Yazı & E-Mail Düzenle'}
+                </span>
+              </button>
 
-        {showRightHeroSlot && (
-          <div className="lg:col-span-6 min-w-0 flex flex-col border-t lg:border-t-0 lg:border-s border-[#E2E5E9] bg-[#F8F9FA]">
-            <input
-              ref={heroInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleHeroFile}
-              className="hidden"
-            />
-            {heroMedia ? (
-              <>
-                <div
-                  className="relative w-full overflow-hidden bg-[#ECEFF3] flex items-center justify-center"
-                  style={{ height: `${heroMedia.height}px` }}
-                >
-                  <img
-                    src={heroMedia.dataUrl}
-                    alt={config.clubName}
-                    className="w-full h-full transition-transform duration-150"
-                    style={{
-                      objectFit: heroMedia.fit,
-                      objectPosition: `50% ${heroMedia.posY}%`,
-                      transform: `scale(${heroMedia.scale / 100})`,
-                    }}
-                  />
-                  {canEdit && onChangeHeroMedia && (
-                    <div className="absolute bottom-3 end-3 flex items-center gap-1.5 bg-white/95 backdrop-blur border border-[#E2E5E9] rounded-xl p-1 shadow-sm">
-                      <button
-                        type="button"
-                        onClick={() => setShowMediaControls((v) => !v)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                          showMediaControls
-                            ? 'bg-[#14181F] text-white'
-                            : 'text-[#14181F] hover:bg-[#F1F3F6]'
-                        }`}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>{lang === 'de' ? 'Größe' : lang === 'ar' ? 'الحجم' : 'Boyut'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => heroInputRef.current?.click()}
-                        title={lang === 'de' ? 'Bild ändern' : lang === 'ar' ? 'تغيير الصورة' : 'Resmi değiştir'}
-                        className="p-1.5 rounded-lg text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
-                      >
-                        <ImagePlus className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowMediaControls(false);
-                          onChangeHeroMedia(null);
-                        }}
-                        title={lang === 'de' ? 'Bild entfernen' : lang === 'ar' ? 'حذف الصورة' : 'Resmi kaldır'}
-                        className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-                </div>
+              <button
+                type="button"
+                onClick={() => rightLogoInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E2E5E9] bg-white/90 text-xs font-semibold text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#E3010B]" />
+                <span>
+                  {lang === 'de'
+                    ? 'Rechtes Logo hochladen'
+                    : lang === 'ar'
+                    ? 'رفع الشعار الأيمن'
+                    : 'Sağ Logo Yükle'}
+                </span>
+              </button>
 
-                {canEdit && onChangeHeroMedia && showMediaControls && (
-                  <div className="p-4 border-t border-[#E2E5E9] bg-white grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <label className="space-y-1">
-                      <span className="flex justify-between font-medium text-[#525B68]">
-                        <span>{lang === 'de' ? 'Höhe' : lang === 'ar' ? 'الارتفاع' : 'Yükseklik'}</span>
-                        <span className="font-mono text-[#14181F]">{heroMedia.height}px</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={180}
-                        max={560}
-                        step={10}
-                        value={heroMedia.height}
-                        onChange={(e) => updateHeroMedia({ height: Number(e.target.value) })}
-                        className="w-full accent-[#E3010B]"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="flex justify-between font-medium text-[#525B68]">
-                        <span>{lang === 'de' ? 'Zoom / Größe' : lang === 'ar' ? 'التكبير' : 'Boyut / Zoom'}</span>
-                        <span className="font-mono text-[#14181F]">{heroMedia.scale}%</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={50}
-                        max={200}
-                        step={5}
-                        value={heroMedia.scale}
-                        onChange={(e) => updateHeroMedia({ scale: Number(e.target.value) })}
-                        className="w-full accent-[#E3010B]"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="flex justify-between font-medium text-[#525B68]">
-                        <span>{lang === 'de' ? 'Position' : lang === 'ar' ? 'الموضع' : 'Dikey Konum'}</span>
-                        <span className="font-mono text-[#14181F]">{heroMedia.posY}%</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={2}
-                        value={heroMedia.posY}
-                        onChange={(e) => updateHeroMedia({ posY: Number(e.target.value) })}
-                        className="w-full accent-[#E3010B]"
-                      />
-                    </label>
-                    <div className="space-y-1">
-                      <span className="block font-medium text-[#525B68]">
-                        {lang === 'de' ? 'Anpassung' : lang === 'ar' ? 'الملاءمة' : 'Sığdırma'}
-                      </span>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateHeroMedia({ fit: 'cover' })}
-                          className={`py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                            heroMedia.fit === 'cover'
-                              ? 'bg-[#E3010B] border-[#E3010B] text-white'
-                              : 'bg-white border-[#E2E5E9] text-[#525B68]'
-                          }`}
-                        >
-                          {lang === 'de' ? 'Füllen' : lang === 'ar' ? 'ملء' : 'Kapla'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateHeroMedia({ fit: 'contain' })}
-                          className={`py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                            heroMedia.fit === 'contain'
-                              ? 'bg-[#E3010B] border-[#E3010B] text-white'
-                              : 'bg-white border-[#E2E5E9] text-[#525B68]'
-                          }`}
-                        >
-                          {lang === 'de' ? 'Einpassen' : lang === 'ar' ? 'احتواء' : 'Sığdır'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="flex-1 min-h-[260px] lg:min-h-[340px] p-6 flex items-center justify-center">
+              {heroMedia?.rightLogoDataUrl && (
                 <button
                   type="button"
-                  onClick={() => heroInputRef.current?.click()}
-                  className="w-full h-full min-h-[220px] rounded-2xl border-2 border-dashed border-[#E3010B]/40 bg-[#FEF2F2]/40 hover:bg-[#FEF2F2] text-[#E3010B] flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer"
+                  onClick={handleResetRightLogo}
+                  title={lang === 'de' ? 'Standard-Logo wiederherstellen' : lang === 'ar' ? 'استعادة الشعار الافتراضي' : 'Varsayılan logoya dön'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E2E5E9] bg-white/90 text-xs font-medium text-[#525B68] hover:text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
                 >
-                  <ImagePlus className="w-8 h-8" />
-                  <span className="text-sm font-semibold">
-                    {lang === 'de'
-                      ? 'Bild hier hinzufügen & Größe anpassen'
-                      : lang === 'ar'
-                      ? 'أضف صورة هنا وعدّل حجمها'
-                      : 'Buraya Resim Ekle ve Boyutunu Ayarla'}
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    {lang === 'de' ? 'Standard' : lang === 'ar' ? 'افتراضي' : 'Varsayılan'}
                   </span>
                 </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => heroInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E2E5E9] bg-white/90 text-xs font-semibold text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-[#E3010B]" />
+                <span>
+                  {heroMedia?.dataUrl
+                    ? lang === 'de'
+                      ? 'Hintergrund ändern'
+                      : lang === 'ar'
+                      ? 'تغيير الخلفية'
+                      : 'Arka Plan Değiştir'
+                    : lang === 'de'
+                    ? 'Hintergrundbild'
+                    : lang === 'ar'
+                    ? 'صورة خلفية'
+                    : 'Arka Plan Resmi'}
+                </span>
+              </button>
+
+              {heroMedia?.dataUrl && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowMediaControls((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      showMediaControls
+                        ? 'bg-[#14181F] border-[#14181F] text-white'
+                        : 'bg-white/90 border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>{lang === 'de' ? 'Transparenz' : lang === 'ar' ? 'الشفافية' : 'Şeffaflık'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRemoveBackground}
+                    title={lang === 'de' ? 'Hintergrund entfernen' : lang === 'ar' ? 'حذف الخلفية' : 'Arka planı kaldır'}
+                    className="p-1.5 rounded-xl border border-[#E2E5E9] bg-white/90 text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Inline Editor for Centered Text, Email & Extra Note */}
+          {canEdit && showHeroEditor && (
+            <form
+              onSubmit={handleSaveHeroText}
+              className="p-4 rounded-xl border border-[#E2E5E9] bg-white/95 backdrop-blur space-y-3 text-xs shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E5E9]">
+                <span className="font-bold text-sm text-[#14181F]">
+                  {lang === 'de'
+                    ? 'Banner-Texte & Kontakt bearbeiten'
+                    : lang === 'ar'
+                    ? 'تعديل نصوص الشعار والبريد'
+                    : 'Banner Yazıları, E-Mail & Ek Bilgi'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHeroEditor(false)}
+                  className="p-1 rounded-lg text-[#525B68] hover:bg-[#F1F3F6] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            )}
-          </div>
-        )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <label className="space-y-1">
+                  <span className="font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Begrüßung (oben)' : lang === 'ar' ? 'عبارة الترحيب' : 'Üst Karşılama Yazısı'}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={draftKicker}
+                    onChange={(e) => setDraftKicker(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Titel / Kurzname' : lang === 'ar' ? 'الاسم المختصر' : 'Başlık / Kısa Ad'}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    required
+                    value={draftClubName}
+                    onChange={(e) => setDraftClubName(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-2 lg:col-span-1">
+                  <span className="font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Vereinsname (offiziell)' : lang === 'ar' ? 'الاسم الرسمي' : 'Dernek Tam Adı'}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={180}
+                    required
+                    value={draftLegalName}
+                    onChange={(e) => setDraftLegalName(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Straße' : lang === 'ar' ? 'الشارع' : 'Cadde / Adres'}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    required
+                    value={draftStreet}
+                    onChange={(e) => setDraftStreet(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-[#525B68]">
+                    {lang === 'de' ? 'PLZ / Ort' : lang === 'ar' ? 'الرمز البريدي والمدينة' : 'Posta Kodu / Şehir'}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    required
+                    value={draftPostalCity}
+                    onChange={(e) => setDraftPostalCity(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-[#525B68]">{t.phoneLabel}</span>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    required
+                    value={draftPhone}
+                    onChange={(e) => setDraftPhone(e.target.value)}
+                    dir="ltr"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F] font-mono"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-2 lg:col-span-1">
+                  <span className="font-medium text-[#525B68]">{t.emailLabel}</span>
+                  <input
+                    type="email"
+                    maxLength={160}
+                    value={draftEmail}
+                    onChange={(e) => setDraftEmail(e.target.value)}
+                    placeholder="info@ditib-burscheid.de"
+                    dir="ltr"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="font-medium text-[#525B68]">
+                    {lang === 'de'
+                      ? 'Zusätzlicher Text (optional, z. B. Öffnungszeiten / Hinweis)'
+                      : lang === 'ar'
+                      ? 'نص إضافي اختياري'
+                      : 'Ek Yazı (isteğe bağlı — örn. açılış saatleri, duyuru, web sitesi)'}
+                  </span>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={draftExtraText}
+                    onChange={(e) => setDraftExtraText(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#E2E5E9] bg-white text-[#14181F]"
+                  />
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E5E9]">
+                <button
+                  type="button"
+                  onClick={() => setShowHeroEditor(false)}
+                  className="px-3.5 py-1.5 rounded-xl border border-[#E2E5E9] text-xs font-medium text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+                >
+                  {t.cancelBtn}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingHeroText}
+                  className="px-4 py-1.5 rounded-xl bg-[#E3010B] hover:bg-[#B80009] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {savingHeroText ? t.savingBtn : t.saveBtn}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {canEdit && onChangeHeroMedia && heroMedia?.dataUrl && showMediaControls && (
+            <div className="p-3.5 rounded-xl border border-[#E2E5E9] bg-white/95 backdrop-blur grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="flex justify-between font-medium text-[#525B68]">
+                  <span>{lang === 'de' ? 'Transparenz / Deckkraft' : lang === 'ar' ? 'الشفافية' : 'Şeffaflık'}</span>
+                  <span className="font-mono text-[#14181F]">{heroMedia.opacity ?? 22}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={2}
+                  value={heroMedia.opacity ?? 22}
+                  onChange={(e) => updateHeroMedia({ opacity: Number(e.target.value) })}
+                  className="w-full accent-[#E3010B]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="flex justify-between font-medium text-[#525B68]">
+                  <span>{lang === 'de' ? 'Zoom / Größe' : lang === 'ar' ? 'التكبير' : 'Boyut / Zoom'}</span>
+                  <span className="font-mono text-[#14181F]">{heroMedia.scale}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={60}
+                  max={200}
+                  step={5}
+                  value={heroMedia.scale}
+                  onChange={(e) => updateHeroMedia({ scale: Number(e.target.value) })}
+                  className="w-full accent-[#E3010B]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="flex justify-between font-medium text-[#525B68]">
+                  <span>{lang === 'de' ? 'Position' : lang === 'ar' ? 'الموضع' : 'Dikey Konum'}</span>
+                  <span className="font-mono text-[#14181F]">{heroMedia.posY}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={2}
+                  value={heroMedia.posY}
+                  onChange={(e) => updateHeroMedia({ posY: Number(e.target.value) })}
+                  className="w-full accent-[#E3010B]"
+                />
+              </label>
+              <div className="space-y-1">
+                <span className="block font-medium text-[#525B68]">
+                  {lang === 'de' ? 'Anpassung' : lang === 'ar' ? 'الملاءمة' : 'Sığdırma'}
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateHeroMedia({ fit: 'cover' })}
+                    className={`py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                      heroMedia.fit === 'cover'
+                        ? 'bg-[#E3010B] border-[#E3010B] text-white'
+                        : 'bg-white border-[#E2E5E9] text-[#525B68]'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Füllen' : lang === 'ar' ? 'ملء' : 'Kapla'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateHeroMedia({ fit: 'contain' })}
+                    className={`py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                      heroMedia.fit === 'contain'
+                        ? 'bg-[#E3010B] border-[#E3010B] text-white'
+                        : 'bg-white border-[#E2E5E9] text-[#525B68]'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Einpassen' : lang === 'ar' ? 'احتواء' : 'Sığdır'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Excel-style Registerkarte Sub-Tabs BELOW the Hero (NOT in the top bar!) */}
       <div ref={subSectionRef} className="scroll-mt-24 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CFD5DE] pt-1">
           <div className="flex items-end gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-            {SUB_TAB_ORDER.map((key) => {
+            {orderedSubTabs.map((key) => {
               const meta = SUB_TAB_META[key];
               const Icon = meta.icon;
               const active = subTab === key;
@@ -710,14 +1037,28 @@ export function HomePage({
               </div>
             </section>
 
-            <CommunityCalendar lang={lang} events={events} defaultView="yearly" />
+            <CommunityCalendar
+              lang={lang}
+              events={events}
+              defaultView="yearly"
+              canEditEvents={canEditAssociation}
+              onSaveEvent={onSaveEvent}
+              onDeleteEvent={onDeleteEvent}
+            />
           </div>
         )}
 
         {/* Sub-Tab 4: Dernek Faaliyetleri + Etkinlik Takvimi */}
         {subTab === 'association' && (
           <div className="space-y-6">
-            <CommunityCalendar lang={lang} events={events} defaultView="monthly" />
+            <CommunityCalendar
+              lang={lang}
+              events={events}
+              defaultView="monthly"
+              canEditEvents={canEditAssociation}
+              onSaveEvent={onSaveEvent}
+              onDeleteEvent={onDeleteEvent}
+            />
             <AssociationPage
               t={t}
               lang={lang}

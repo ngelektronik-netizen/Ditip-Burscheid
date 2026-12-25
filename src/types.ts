@@ -21,7 +21,13 @@ export type KasseSubTab =
   | 'contribution_cash'
   | 'donation'
   | 'expenses'
-  | 'reports';
+  | 'finanzamt'
+  | 'reports'
+  | 'stats';
+
+export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'gallery';
+
+export type MembersSubTab = 'list' | 'profile';
 
 export type CommitteeGroup = 'board' | 'audit' | 'advisory';
 
@@ -205,10 +211,31 @@ export interface PrivateConfig {
   updatedAt?: unknown;
 }
 
+export type AnnouncementPriority = 'white' | 'yellow' | 'red';
+
+export interface NotifyChannels {
+  push?: boolean;
+  whatsapp?: boolean;
+  email?: boolean;
+}
+
+export interface HutbeConfig {
+  urlTr: string;
+  urlDe: string;
+  titleTr: string;
+  titleDe: string;
+  bodyTr: string;
+  bodyDe: string;
+  date: string;
+}
+
 export interface Announcement {
   id: string;
   title: string;
   body: string;
+  titleDe?: string;
+  bodyDe?: string;
+  priority?: AnnouncementPriority;
   category: AnnouncementCategory;
   date: string;
   pinned: boolean;
@@ -226,6 +253,7 @@ export interface CommunityEvent {
   time?: string;
   location?: string;
   description?: string;
+  reminders?: string[];
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;

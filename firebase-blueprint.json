@@ -269,7 +269,7 @@
     },
     "HomeHeroMedia": {
       "title": "HomeHeroMedia",
-      "description": "Editable home hero photo with height, zoom scale, fit mode, and vertical position.",
+      "description": "Editable home hero banner background image, opacity, right logo, kicker, and extra centered text.",
       "type": "object",
       "properties": {
         "dataUrl": { "type": "string", "maxLength": 700000 },
@@ -277,6 +277,10 @@
         "scale": { "type": "number" },
         "fit": { "type": "string", "enum": ["cover", "contain"] },
         "posY": { "type": "number" },
+        "opacity": { "type": "number" },
+        "rightLogoDataUrl": { "type": "string", "maxLength": 280000 },
+        "heroExtraText": { "type": "string", "maxLength": 400 },
+        "heroKicker": { "type": "string", "maxLength": 120 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dataUrl", "height", "scale", "fit", "posY", "updatedAt"]

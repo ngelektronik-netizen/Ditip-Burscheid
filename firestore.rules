@@ -175,9 +175,12 @@ service cloud.firestore {
 
     function isValidAnnouncement(data) {
       return data.keys().hasAll(['title', 'body', 'category', 'date', 'pinned', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'body', 'category', 'date', 'pinned', 'authorName', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'body', 'titleDe', 'bodyDe', 'priority', 'category', 'date', 'pinned', 'authorName', 'createdBy', 'createdAt', 'updatedAt'])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && isOptString(data, 'titleDe', 180)
+        && isOptString(data, 'bodyDe', 2000)
+        && (!( 'priority' in data ) || data.priority in ['white', 'yellow', 'red'])
         && data.category in ['news', 'event', 'prayer', 'kermes', 'youth', 'urgent']
         && isValidDateString(data.date)
         && data.pinned is bool
@@ -189,13 +192,14 @@ service cloud.firestore {
 
     function isValidCommunityEvent(data) {
       return data.keys().hasAll(['title', 'category', 'date', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'category', 'date', 'time', 'location', 'description', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'date', 'time', 'location', 'description', 'reminders', 'createdBy', 'createdAt', 'updatedAt'])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.category in ['religious', 'kermes', 'youth', 'women', 'meeting', 'education']
         && isValidDateString(data.date)
         && isOptString(data, 'time', 20)
         && isOptString(data, 'location', 160)
         && isOptString(data, 'description', 1200)
+        && (!( 'reminders' in data ) || (data.reminders is list && data.reminders.size() <= 5 && data.reminders.hasOnly(['1h', '1d', '3d'])))
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -307,8 +311,10 @@ service cloud.firestore {
 
     function isValidLayoutSettings(data) {
       return data.keys().hasAll(['tabOrder', 'kasseSubOrder', 'committeeOrder', 'years', 'updatedAt'])
-        && data.keys().hasOnly(['tabOrder', 'kasseSubOrder', 'committeeOrder', 'years', 'updatedAt'])
+        && data.keys().hasOnly(['tabOrder', 'homeSubOrder', 'membersSubOrder', 'kasseSubOrder', 'committeeOrder', 'years', 'updatedAt'])
         && data.tabOrder is list && data.tabOrder.size() >= 1 && data.tabOrder.size() <= 16
+        && (!( 'homeSubOrder' in data ) || (data.homeSubOrder is list && data.homeSubOrder.size() >= 1 && data.homeSubOrder.size() <= 8))
+        && (!( 'membersSubOrder' in data ) || (data.membersSubOrder is list && data.membersSubOrder.size() >= 1 && data.membersSubOrder.size() <= 5))
         && data.kasseSubOrder is list && data.kasseSubOrder.size() >= 1 && data.kasseSubOrder.size() <= 10
         && data.committeeOrder is list && data.committeeOrder.size() >= 1 && data.committeeOrder.size() <= 6
         && data.years is list && data.years.size() >= 1 && data.years.size() <= 120
@@ -317,12 +323,19 @@ service cloud.firestore {
 
     function isValidHeroMedia(data) {
       return data.keys().hasAll(['dataUrl', 'height', 'scale', 'fit', 'posY', 'updatedAt'])
-        && data.keys().hasOnly(['dataUrl', 'height', 'scale', 'fit', 'posY', 'updatedAt'])
-        && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 700000
+        && data.keys().hasOnly([
+          'dataUrl', 'height', 'scale', 'fit', 'posY', 'opacity',
+          'rightLogoDataUrl', 'heroExtraText', 'heroKicker', 'updatedAt'
+        ])
+        && data.dataUrl is string && data.dataUrl.size() <= 700000
         && data.height is number && data.height >= 120 && data.height <= 800
         && data.scale is number && data.scale >= 30 && data.scale <= 300
         && data.fit in ['cover', 'contain']
         && data.posY is number && data.posY >= 0 && data.posY <= 100
+        && (!( 'opacity' in data ) || (data.opacity is number && data.opacity >= 0 && data.opacity <= 100))
+        && isOptString(data, 'rightLogoDataUrl', 280000)
+        && isOptString(data, 'heroExtraText', 400)
+        && isOptString(data, 'heroKicker', 120)
         && data.updatedAt is timestamp;
     }
 
@@ -483,7 +496,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'date', 'pinned', 'authorName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'titleDe', 'bodyDe', 'priority', 'category', 'date', 'pinned', 'authorName', 'updatedAt']);
       allow delete: if isValidId(announcementId) && isManager();
     }
 
@@ -499,7 +512,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'date', 'time', 'location', 'description', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'date', 'time', 'location', 'description', 'reminders', 'updatedAt']);
       allow delete: if isValidId(eventId) && isManager();
     }
 
@@ -553,8 +566,8 @@ service cloud.firestore {
 
     // Private cash register ledger (Kasse)
     match /transactions/{txId} {
-      allow get: if isValidId(txId) && (isSuperAdmin() || isTreasurer() || isApprovedFor('kasse') || isApprovedFor('reports'));
-      allow list: if isSuperAdmin() || isTreasurer() || isApprovedFor('kasse') || isApprovedFor('reports');
+      allow get: if isValidId(txId) && (isStaff() || isApprovedFor('kasse') || isApprovedFor('reports'));
+      allow list: if isStaff() || isApprovedFor('kasse') || isApprovedFor('reports');
       allow create: if isValidId(txId) && isTreasurer() && isValidCashTransaction(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
@@ -572,8 +585,8 @@ service cloud.firestore {
 
     // Private receipt/Kassenbon photos linked to expenses
     match /receipts/{receiptId} {
-      allow get: if isValidId(receiptId) && (isSuperAdmin() || isTreasurer() || isApprovedFor('kasse') || isApprovedFor('reports'));
-      allow list: if isSuperAdmin() || isTreasurer() || isApprovedFor('kasse') || isApprovedFor('reports');
+      allow get: if isValidId(receiptId) && (isStaff() || isApprovedFor('kasse') || isApprovedFor('reports'));
+      allow list: if isStaff() || isApprovedFor('kasse') || isApprovedFor('reports');
       allow create: if isValidId(receiptId) && isTreasurer() && isValidReceiptRecord(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time

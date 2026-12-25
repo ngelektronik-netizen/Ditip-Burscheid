@@ -1,6 +1,20 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Camera, Check, Mail, MapPin, Phone, Trash2, UserCheck, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  Check,
+  Mail,
+  MapPin,
+  Phone,
+  RotateCcw,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import {
   compressImageFileToDataUrl,
   countPaidMonths,
@@ -9,6 +23,14 @@ import {
   getInitials,
 } from '../lib/format';
 import { MONTH_KEYS, type Language, type Member, type MemberYearPayment } from '../types';
+
+interface PhotoTransform {
+  posX: number;
+  posY: number;
+  zoom: number;
+}
+
+const DEFAULT_PHOTO_TRANSFORM: PhotoTransform = { posX: 50, posY: 50, zoom: 100 };
 
 interface MemberProfilePageProps {
   lang: Language;
@@ -41,6 +63,45 @@ export function MemberProfilePage({
   const [busy, setBusy] = useState(false);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showAdjust, setShowAdjust] = useState(false);
+  const [transform, setTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
+
+  const posStorageKey = user?.uid ? `ditib_own_photo_pos_${user.uid}` : null;
+
+  useEffect(() => {
+    if (!posStorageKey) return;
+    try {
+      const raw = localStorage.getItem(posStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PhotoTransform>;
+        setTransform({
+          posX: typeof parsed.posX === 'number' ? Math.max(0, Math.min(100, parsed.posX)) : 50,
+          posY: typeof parsed.posY === 'number' ? Math.max(0, Math.min(100, parsed.posY)) : 50,
+          zoom: typeof parsed.zoom === 'number' ? Math.max(100, Math.min(220, parsed.zoom)) : 100,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, [posStorageKey]);
+
+  const updateTransform = (patch: Partial<PhotoTransform>) => {
+    setTransform((prev) => {
+      const next: PhotoTransform = {
+        posX: Math.max(0, Math.min(100, patch.posX ?? prev.posX)),
+        posY: Math.max(0, Math.min(100, patch.posY ?? prev.posY)),
+        zoom: Math.max(100, Math.min(220, patch.zoom ?? prev.zoom)),
+      };
+      if (posStorageKey) {
+        try {
+          localStorage.setItem(posStorageKey, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  };
 
   if (!user) {
     return (
@@ -77,6 +138,7 @@ export function MemberProfilePage({
       const dataUrl = await compressImageFileToDataUrl(file, 320, 320, 0.82);
       setLocalPreview(dataUrl);
       await onUpdateOwnPhoto(member?.id || null, dataUrl);
+      setShowAdjust(true);
     } catch (err) {
       setLocalPreview(null);
       setErrorMsg(err instanceof Error ? err.message : 'Resim yüklenemedi.');
@@ -93,8 +155,8 @@ export function MemberProfilePage({
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
       <section className="bg-white border border-[#E2E5E9] rounded-2xl p-6 sm:p-8 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-6">
-          <div className="relative shrink-0 self-start">
+        <div className="flex flex-col sm:flex-row sm:items-start gap-6">
+          <div className="relative shrink-0 self-start space-y-2">
             <input
               ref={fileRef}
               type="file"
@@ -103,17 +165,23 @@ export function MemberProfilePage({
               className="hidden"
             />
             {displayPhoto ? (
-              <img
-                src={displayPhoto}
-                alt={member?.fullName || user.displayName || 'Profil'}
-                className="w-24 h-24 rounded-2xl object-cover border border-[#E2E5E9] bg-[#F8F9FA]"
-              />
+              <div className="w-28 h-28 rounded-2xl overflow-hidden border border-[#E2E5E9] bg-[#F8F9FA]">
+                <img
+                  src={displayPhoto}
+                  alt={member?.fullName || user.displayName || 'Profil'}
+                  className="w-full h-full object-cover transition-transform duration-100"
+                  style={{
+                    objectPosition: `${transform.posX}% ${transform.posY}%`,
+                    transform: `scale(${transform.zoom / 100})`,
+                  }}
+                />
+              </div>
             ) : (
-              <div className="w-24 h-24 rounded-2xl bg-[#FEF2F2] border border-[#E3010B]/25 text-[#E3010B] text-2xl font-bold flex items-center justify-center">
+              <div className="w-28 h-28 rounded-2xl bg-[#FEF2F2] border border-[#E3010B]/25 text-[#E3010B] text-2xl font-bold flex items-center justify-center">
                 {getInitials(member?.fullName || user.displayName || user.email || '?')}
               </div>
             )}
-            <div className="flex items-center gap-1.5 mt-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={busy}
@@ -124,32 +192,46 @@ export function MemberProfilePage({
                 {busy ? '...' : lang === 'de' ? 'Foto' : lang === 'ar' ? 'صورة' : 'Resim'}
               </button>
               {displayPhoto && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    setErrorMsg(null);
-                    try {
-                      setLocalPreview(null);
-                      await onUpdateOwnPhoto(member?.id || null, null);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  title={lang === 'de' ? 'Foto entfernen' : lang === 'ar' ? 'حذف الصورة' : 'Resmi sil'}
-                  className="p-1 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdjust((v) => !v)}
+                    className={`px-2 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                      showAdjust
+                        ? 'bg-[#E3010B] border-[#E3010B] text-white'
+                        : 'bg-white border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6]'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Ausrichten' : lang === 'ar' ? 'توسيط' : 'Konum'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setErrorMsg(null);
+                      try {
+                        setLocalPreview(null);
+                        setShowAdjust(false);
+                        await onUpdateOwnPhoto(member?.id || null, null);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    title={lang === 'de' ? 'Foto entfernen' : lang === 'ar' ? 'حذف الصورة' : 'Resmi sil'}
+                    className="p-1 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
             </div>
             {errorMsg && (
-              <p className="text-[11px] text-[#E3010B] mt-1 max-w-[140px]">{errorMsg}</p>
+              <p className="text-[11px] text-[#E3010B] mt-1 max-w-[160px]">{errorMsg}</p>
             )}
           </div>
 
-          <div className="space-y-1.5 min-w-0">
+          <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-display text-2xl font-bold text-[#14181F]">
                 {member?.fullName || user.displayName || user.email}
@@ -175,6 +257,107 @@ export function MemberProfilePage({
                 <MapPin className="w-3.5 h-3.5 text-[#E3010B]" />
                 {member.address}
               </p>
+            )}
+
+            {displayPhoto && showAdjust && (
+              <div className="mt-4 p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E2E5E9] space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#14181F]">
+                    {lang === 'de'
+                      ? 'Foto verschieben & zentrieren'
+                      : lang === 'ar'
+                      ? 'تحريك وتوسيط الصورة'
+                      : 'Resmi Kaydır & Ortala'}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateTransform({ posX: transform.posX - 5 })}
+                      className="p-1 bg-white border border-[#E2E5E9] rounded-lg hover:bg-[#FEF2F2] cursor-pointer"
+                      aria-label="Left"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateTransform({ posX: transform.posX + 5 })}
+                      className="p-1 bg-white border border-[#E2E5E9] rounded-lg hover:bg-[#FEF2F2] cursor-pointer"
+                      aria-label="Right"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateTransform({ posY: transform.posY - 5 })}
+                      className="p-1 bg-white border border-[#E2E5E9] rounded-lg hover:bg-[#FEF2F2] cursor-pointer"
+                      aria-label="Up"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateTransform({ posY: transform.posY + 5 })}
+                      className="p-1 bg-white border border-[#E2E5E9] rounded-lg hover:bg-[#FEF2F2] cursor-pointer"
+                      aria-label="Down"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateTransform(DEFAULT_PHOTO_TRANSFORM)}
+                      className="p-1 bg-white border border-[#E2E5E9] rounded-lg hover:bg-[#FEF2F2] text-[#E3010B] cursor-pointer"
+                      title={lang === 'de' ? 'Zentrieren' : 'Ortala'}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="space-y-1">
+                    <span className="flex justify-between text-[#525B68]">
+                      <span>{lang === 'de' ? 'Links/Rechts' : 'Sağ / Sol'}</span>
+                      <span className="font-mono">{transform.posX}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={transform.posX}
+                      onChange={(e) => updateTransform({ posX: Number(e.target.value) })}
+                      className="w-full accent-[#E3010B]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="flex justify-between text-[#525B68]">
+                      <span>{lang === 'de' ? 'Oben/Unten' : 'Yukarı / Aşağı'}</span>
+                      <span className="font-mono">{transform.posY}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={transform.posY}
+                      onChange={(e) => updateTransform({ posY: Number(e.target.value) })}
+                      className="w-full accent-[#E3010B]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="flex justify-between text-[#525B68]">
+                      <span>Zoom</span>
+                      <span className="font-mono">{transform.zoom}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={100}
+                      max={220}
+                      step={5}
+                      value={transform.zoom}
+                      onChange={(e) => updateTransform({ zoom: Number(e.target.value) })}
+                      className="w-full accent-[#E3010B]"
+                    />
+                  </label>
+                </div>
+              </div>
             )}
           </div>
         </div>

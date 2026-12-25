@@ -82,14 +82,22 @@ import {
   GALLERY_STORAGE_KEY,
   loadGalleryPhotos,
 } from './pages/GalleryPage';
-import { loadLayoutOrder, saveLayoutOrder, type LayoutOrderConfig } from './lib/order';
+import {
+  DEFAULT_HOME_SUB_ORDER,
+  DEFAULT_KASSE_SUB_ORDER,
+  DEFAULT_MEMBERS_SUB_ORDER,
+  loadLayoutOrder,
+  mergeOrderWithDefaults,
+  saveLayoutOrder,
+  type LayoutOrderConfig,
+} from './lib/order';
 import {
   createRevisionEntry,
   CUSTOM_PERMISSIONS_STORAGE_KEY,
   loadRevisions,
   saveRevisions,
 } from './lib/revisions';
-import { HomePage, type HomeHeroMedia, type HomeSubTab } from './pages/HomePage';
+import { HomePage, type HomeHeroMedia } from './pages/HomePage';
 import { KassePage } from './pages/KassePage';
 import { MembersPage } from './pages/MembersPage';
 import { RevisionsPage } from './pages/RevisionsPage';
@@ -104,12 +112,14 @@ import type {
   CustomUserPermission,
   GalleryPhoto,
   GitHubSyncStatus,
+  HomeSubTab,
   KasseSubTab,
   Language,
   Member,
   MemberYearPayment,
   MonthKey,
   NavTab,
+  NotifyChannels,
   PagePermissionMap,
   PaymentMethod,
   PermissionPage,
@@ -210,6 +220,8 @@ export default function App() {
       if (auth.currentUser && (currentRoleRef.current === 'developer' || currentRoleRef.current === 'admin' || currentRoleRef.current === 'manager')) {
         void setDoc(doc(db, 'appSettings', 'layout'), {
           tabOrder: layoutOrderRef.current.tabOrder,
+          homeSubOrder: layoutOrderRef.current.homeSubOrder,
+          membersSubOrder: layoutOrderRef.current.membersSubOrder,
           kasseSubOrder: layoutOrderRef.current.kasseSubOrder,
           committeeOrder: layoutOrderRef.current.committeeOrder,
           years: next,
@@ -259,7 +271,7 @@ export default function App() {
       const raw = localStorage.getItem('ditib_home_hero_media_v1');
       if (raw) {
         const parsed = JSON.parse(raw) as HomeHeroMedia;
-        if (parsed && typeof parsed.dataUrl === 'string' && parsed.dataUrl) {
+        if (parsed && typeof parsed.dataUrl === 'string') {
           return parsed;
         }
       }
@@ -363,7 +375,6 @@ export default function App() {
       if (page === 'access') return isSuperAdmin || isDesignatedApprover;
       if (myCustomPerm?.pages?.[page as PermissionPage]?.view) return true;
       if (isStaff) {
-        if (currentRole === 'manager' && (page === 'kasse' || page === 'reports')) return false;
         return true;
       }
       if (currentRole === 'member' && myAccessRequest?.status === 'approved') {
@@ -460,6 +471,8 @@ export default function App() {
         if (auth.currentUser && isManagerOrAbove) {
           void setDoc(doc(db, 'appSettings', 'layout'), {
             tabOrder: next.tabOrder,
+            homeSubOrder: next.homeSubOrder,
+            membersSubOrder: next.membersSubOrder,
             kasseSubOrder: next.kasseSubOrder,
             committeeOrder: next.committeeOrder,
             years: yearsRef.current,
@@ -618,7 +631,9 @@ export default function App() {
       if (Array.isArray(s.tabOrder) && Array.isArray(s.kasseSubOrder) && Array.isArray(s.committeeOrder)) {
         const restoredOrder: LayoutOrderConfig = {
           tabOrder: s.tabOrder,
-          kasseSubOrder: s.kasseSubOrder,
+          homeSubOrder: layoutOrderRef.current.homeSubOrder,
+          membersSubOrder: layoutOrderRef.current.membersSubOrder,
+          kasseSubOrder: mergeOrderWithDefaults(s.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
           committeeOrder: s.committeeOrder,
         };
         setLayoutOrder(restoredOrder);
@@ -626,6 +641,8 @@ export default function App() {
         if (auth.currentUser && isManagerOrAbove) {
           void setDoc(doc(db, 'appSettings', 'layout'), {
             tabOrder: restoredOrder.tabOrder,
+            homeSubOrder: restoredOrder.homeSubOrder,
+            membersSubOrder: restoredOrder.membersSubOrder,
             kasseSubOrder: restoredOrder.kasseSubOrder,
             committeeOrder: restoredOrder.committeeOrder,
             years: yearsRef.current,
@@ -727,13 +744,22 @@ export default function App() {
         } else {
           heroSaveTimerRef.current = window.setTimeout(async () => {
             try {
-              const safeUrl = await shrinkDataUrlForFirestore(next.dataUrl, 620000);
+              const safeUrl = next.dataUrl
+                ? await shrinkDataUrlForFirestore(next.dataUrl, 560000)
+                : '';
+              const safeRightLogo = next.rightLogoDataUrl
+                ? await shrinkDataUrlForFirestore(next.rightLogoDataUrl, 220000)
+                : '';
               await setDoc(doc(db, 'appSettings', 'heroMedia'), {
                 dataUrl: safeUrl,
                 height: Math.max(120, Math.min(800, Math.round(next.height))),
                 scale: Math.max(30, Math.min(300, Math.round(next.scale))),
                 fit: next.fit === 'contain' ? 'contain' : 'cover',
                 posY: Math.max(0, Math.min(100, Math.round(next.posY))),
+                opacity: Math.max(0, Math.min(100, Math.round(next.opacity ?? 22))),
+                rightLogoDataUrl: safeRightLogo,
+                heroExtraText: (next.heroExtraText || '').slice(0, 400),
+                heroKicker: (next.heroKicker || '').slice(0, 120),
                 updatedAt: serverTimestamp(),
               });
             } catch {
@@ -966,8 +992,8 @@ export default function App() {
       if (!auth.currentUser) return;
 
       const allowMembers = isStaff || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('members'));
-      const allowKasse = isTreasurerOrAbove || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('kasse'));
-      const allowReports = isTreasurerOrAbove || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('reports'));
+      const allowKasse = isStaff || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('kasse'));
+      const allowReports = isStaff || (currentRole === 'member' && myAccessRequest?.allowedPages.includes('reports'));
 
       if (isStaff || allowReports) {
         try {
@@ -1138,12 +1164,11 @@ export default function App() {
             const allowedTop: NavTab[] = ['home', 'vorstand', 'members', 'kasse', 'revisions', 'access'];
             const filteredTabs = d.tabOrder.filter((k): k is NavTab => allowedTop.includes(k));
             const missingTop = allowedTop.filter((k) => !filteredTabs.includes(k));
-            const nextKasse: KasseSubTab[] = d.kasseSubOrder.includes('reports')
-              ? d.kasseSubOrder
-              : [...d.kasseSubOrder, 'reports'];
             const nextOrder: LayoutOrderConfig = {
               tabOrder: [...filteredTabs, ...missingTop],
-              kasseSubOrder: nextKasse,
+              homeSubOrder: mergeOrderWithDefaults(d.homeSubOrder, DEFAULT_HOME_SUB_ORDER),
+              membersSubOrder: mergeOrderWithDefaults(d.membersSubOrder, DEFAULT_MEMBERS_SUB_ORDER),
+              kasseSubOrder: mergeOrderWithDefaults(d.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
               committeeOrder: d.committeeOrder,
             };
             setLayoutOrder(nextOrder);
@@ -1182,7 +1207,7 @@ export default function App() {
             return;
           }
           const d = snap.data() as HomeHeroMedia;
-          if (d && typeof d.dataUrl === 'string' && d.dataUrl) {
+          if (d && typeof d.dataUrl === 'string') {
             setHeroMedia(d);
             try {
               localStorage.setItem('ditib_home_hero_media_v1', JSON.stringify(d));
@@ -1437,8 +1462,8 @@ export default function App() {
 
     const allowedList = allowedPagesKey ? allowedPagesKey.split(',') : [];
     const allowMembers = isStaff || (currentRole === 'member' && allowedList.includes('members'));
-    const allowKasse = isTreasurerOrAbove || (currentRole === 'member' && allowedList.includes('kasse'));
-    const allowReports = isTreasurerOrAbove || (currentRole === 'member' && allowedList.includes('reports'));
+    const allowKasse = isStaff || (currentRole === 'member' && allowedList.includes('kasse'));
+    const allowReports = isStaff || (currentRole === 'member' && allowedList.includes('reports'));
 
     const unsubs: Array<() => void> = [];
 
@@ -1775,19 +1800,30 @@ export default function App() {
           });
           await setDoc(doc(db, 'appSettings', 'layout'), {
             tabOrder: layoutOrder.tabOrder,
+            homeSubOrder: layoutOrder.homeSubOrder,
+            membersSubOrder: layoutOrder.membersSubOrder,
             kasseSubOrder: layoutOrder.kasseSubOrder,
             committeeOrder: layoutOrder.committeeOrder,
             years,
             updatedAt: serverTimestamp(),
           });
           if (heroMedia) {
-            const safeHeroUrl = await shrinkDataUrlForFirestore(heroMedia.dataUrl, 620000);
+            const safeHeroUrl = heroMedia.dataUrl
+              ? await shrinkDataUrlForFirestore(heroMedia.dataUrl, 560000)
+              : '';
+            const safeRightLogo = heroMedia.rightLogoDataUrl
+              ? await shrinkDataUrlForFirestore(heroMedia.rightLogoDataUrl, 220000)
+              : '';
             await setDoc(doc(db, 'appSettings', 'heroMedia'), {
               dataUrl: safeHeroUrl,
               height: Math.max(120, Math.min(800, Math.round(heroMedia.height))),
               scale: Math.max(30, Math.min(300, Math.round(heroMedia.scale))),
               fit: heroMedia.fit === 'contain' ? 'contain' : 'cover',
               posY: Math.max(0, Math.min(100, Math.round(heroMedia.posY))),
+              opacity: Math.max(0, Math.min(100, Math.round(heroMedia.opacity ?? 22))),
+              rightLogoDataUrl: safeRightLogo,
+              heroExtraText: (heroMedia.heroExtraText || '').slice(0, 400),
+              heroKicker: (heroMedia.heroKicker || '').slice(0, 120),
               updatedAt: serverTimestamp(),
             });
           }
@@ -2418,32 +2454,34 @@ export default function App() {
   const handleSaveAnnouncement = async (
     data: Omit<Announcement, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
     editId?: string,
-    notifyMembers = false,
+    notifyChannels?: NotifyChannels,
   ) => {
     if (!user || !canEditPage('board')) return;
     const id = editId || makeSafeId('ann');
+    const safePriority =
+      data.priority === 'red' || data.priority === 'yellow' || data.priority === 'white'
+        ? data.priority
+        : 'white';
+    const baseFields = {
+      title: data.title,
+      body: data.body,
+      titleDe: data.titleDe || '',
+      bodyDe: data.bodyDe || '',
+      priority: safePriority,
+      category: data.category,
+      date: data.date,
+      pinned: data.pinned,
+      authorName: data.authorName || '',
+      updatedAt: serverTimestamp(),
+    };
     try {
       if (editId && !editId.startsWith('sample_')) {
-        await updateDoc(doc(db, 'announcements', editId), {
-          title: data.title,
-          body: data.body,
-          category: data.category,
-          date: data.date,
-          pinned: data.pinned,
-          authorName: data.authorName || '',
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, 'announcements', editId), baseFields);
       } else {
         await setDoc(doc(db, 'announcements', id), {
-          title: data.title,
-          body: data.body,
-          category: data.category,
-          date: data.date,
-          pinned: data.pinned,
-          authorName: data.authorName || '',
+          ...baseFields,
           createdBy: user.uid,
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
       }
       await loadPublicData();
@@ -2453,18 +2491,25 @@ export default function App() {
         data.title,
       );
 
-      // Push + Email notification dispatch
-      if (notifyMembers) {
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-          try {
-            new Notification(`DITIB-Burscheid: ${data.title}`, {
-              body: data.body.slice(0, 140),
-              icon: '/assets/ditib-logo.png',
-            });
-          } catch {
-            // ignore browser notification error
+      // Selected channel dispatch: Push / Email (WhatsApp link handled inline in BoardPage)
+      const wantPush = Boolean(notifyChannels?.push);
+      const wantEmail = Boolean(notifyChannels?.email);
+      if (wantPush && typeof window !== 'undefined' && 'Notification' in window) {
+        try {
+          if (Notification.permission === 'default') {
+            await Notification.requestPermission();
           }
+          if (Notification.permission === 'granted') {
+            new Notification(`DITIB-Burscheid: ${data.title}`, {
+              body: (data.bodyDe ? `${data.body}\n${data.bodyDe}` : data.body).slice(0, 140),
+              icon: '/app-icon.png',
+            });
+          }
+        } catch {
+          // ignore browser notification error
         }
+      }
+      if (wantEmail) {
         try {
           const recipients = members
             .map((m) => (m.email || '').trim().toLowerCase())
@@ -2477,8 +2522,8 @@ export default function App() {
               Authorization: `Bearer ${idToken}`,
             },
             body: JSON.stringify({
-              title: data.title,
-              body: data.body,
+              title: data.titleDe ? `${data.title} / ${data.titleDe}` : data.title,
+              body: data.bodyDe ? `${data.body}\n\n---\n\n${data.bodyDe}` : data.body,
               date: data.date,
               recipients,
             }),
@@ -2498,6 +2543,8 @@ export default function App() {
         } catch {
           showToast(t.savedToast);
         }
+      } else if (wantPush) {
+        showToast(`${t.savedToast} · Push bildirimi gönderildi.`);
       } else {
         showToast(t.savedToast);
       }
@@ -2541,18 +2588,29 @@ export default function App() {
   ) => {
     if (!user || !isManagerOrAbove) return;
     const id = editId || makeSafeId('evt');
+    const safeReminders = Array.isArray(data.reminders)
+      ? data.reminders.filter((r) => r === '1h' || r === '1d' || r === '3d')
+      : [];
+    const baseFields = {
+      title: data.title,
+      category: data.category,
+      date: data.date,
+      time: data.time || '',
+      location: data.location || '',
+      description: data.description || '',
+      reminders: safeReminders,
+      updatedAt: serverTimestamp(),
+    };
     try {
-      await setDoc(doc(db, 'events', id), {
-        title: data.title,
-        category: data.category,
-        date: data.date,
-        time: data.time || '',
-        location: data.location || '',
-        description: data.description || '',
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (editId && !editId.startsWith('sample_')) {
+        await updateDoc(doc(db, 'events', editId), baseFields);
+      } else {
+        await setDoc(doc(db, 'events', id), {
+          ...baseFields,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
       await loadPublicData();
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
@@ -3236,6 +3294,7 @@ export default function App() {
         heroMedia={heroMedia}
         onChangeHeroMedia={handleChangeHeroMedia}
         onNavigate={navigateTo}
+        homeSubOrder={layoutOrder.homeSubOrder}
         onSaveAnnouncement={handleSaveAnnouncement}
         onDeleteAnnouncement={handleDeleteAnnouncement}
         onTogglePin={handleTogglePin}
@@ -3317,6 +3376,9 @@ export default function App() {
               ownPhotoUrl={(ownMember ? memberPhotos[ownMember.id] : null) || ownLocalPhoto}
               onUpdateOwnPhoto={handleUpdateOwnPhoto}
               onOpenLogin={() => setLoginModalOpen(true)}
+              subTabOrder={layoutOrder.membersSubOrder}
+              publicConfig={publicConfig}
+              privateConfig={privateConfig}
               subTabColors={subTabColors}
               onChangeSubTabColor={handleChangeSubTabColor}
               canEditColors={isSuperAdmin || isManagerOrAbove}
@@ -3500,9 +3562,13 @@ export default function App() {
         <PageOrderModal
           lang={lang}
           tabOrder={layoutOrder.tabOrder}
+          homeSubOrder={layoutOrder.homeSubOrder}
+          membersSubOrder={layoutOrder.membersSubOrder}
           kasseSubOrder={layoutOrder.kasseSubOrder}
           committeeOrder={layoutOrder.committeeOrder}
           onChangeTabOrder={(tabOrder) => updateLayoutOrder({ tabOrder })}
+          onChangeHomeSubOrder={(homeSubOrder) => updateLayoutOrder({ homeSubOrder })}
+          onChangeMembersSubOrder={(membersSubOrder) => updateLayoutOrder({ membersSubOrder })}
           onChangeKasseSubOrder={(kasseSubOrder) => updateLayoutOrder({ kasseSubOrder })}
           onChangeCommitteeOrder={(committeeOrder) => updateLayoutOrder({ committeeOrder })}
           onClose={() => setOrderModalOpen(false)}

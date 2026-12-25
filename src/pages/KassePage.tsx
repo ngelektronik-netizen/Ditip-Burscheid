@@ -1,18 +1,29 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronDown,
   FileDown,
+  FileText,
   Minus,
   Plus,
+  Printer,
   Trash2,
   X,
 } from 'lucide-react';
+import { KasseStatsPanel } from '../components/KasseStatsPanel';
 import { ReceiptCameraModal } from '../components/ReceiptCameraModal';
 import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
 import { formatCurrency, formatDateDisplay, todayIso } from '../lib/format';
-import { generateReceiptPdf } from '../lib/pdf';
+import { DEFAULT_KASSE_SUB_ORDER, mergeOrderWithDefaults } from '../lib/order';
+import {
+  generateFinanzamtMonthlyPdf,
+  generateKasseCustomPdf,
+  generateReceiptPdf,
+  isTeaHouseCategory,
+  type KasseCustomPdfMode,
+} from '../lib/pdf';
 import {
   type CashTransaction,
   EXPENSE_CATEGORIES,
@@ -71,6 +82,8 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
     donation: 'Bağış',
     expenses: 'Genel Çıkışlar',
     reports: 'Vergi / PDF',
+    finanzamt: 'Finanzamt',
+    stats: 'İstatistik',
   },
   de: {
     all: 'Übersicht',
@@ -80,6 +93,8 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
     donation: 'Spende',
     expenses: 'Ausgaben',
     reports: 'Steuer / PDF',
+    finanzamt: 'Finanzamt',
+    stats: 'Statistik',
   },
   ar: {
     all: 'ملخص عام',
@@ -89,6 +104,8 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
     donation: 'التبرعات',
     expenses: 'المصروفات',
     reports: 'الضرائب / PDF',
+    finanzamt: 'مكتب الضرائب',
+    stats: 'الإحصائيات',
   },
 };
 
@@ -118,6 +135,19 @@ export function KassePage({
 }: KassePageProps) {
   const [subTab, setSubTab] = useState<KasseSubTab>(initialSubTab || 'all');
   const [monthFilter, setMonthFilter] = useState<number | 'all'>('all');
+  const [printOpen, setPrintOpen] = useState(false);
+  const printMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!printOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setPrintOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [printOpen]);
 
   useEffect(() => {
     if (subTabTrigger && initialSubTab) {
@@ -482,11 +512,31 @@ export function KassePage({
     );
   };
 
-  const SUB_TABS: KasseSubTab[] = subTabOrder?.length
-    ? subTabOrder.includes('reports')
-      ? subTabOrder
-      : [...subTabOrder, 'reports']
-    : ['all', 'tea_house', 'contribution_bank', 'contribution_cash', 'donation', 'expenses', 'reports'];
+  const SUB_TABS: KasseSubTab[] = useMemo(
+    () => mergeOrderWithDefaults(subTabOrder, DEFAULT_KASSE_SUB_ORDER),
+    [subTabOrder],
+  );
+
+  const finanzamtSummary = useMemo(() => {
+    const yearNonTea = transactions.filter(
+      (tx) => tx.year === year && !isTeaHouseCategory(tx.category),
+    );
+    const months = MONTH_KEYS.map((mk, idx) => {
+      const mNum = idx + 1;
+      const mTxs = yearNonTea.filter((tx) => tx.month === mNum);
+      const income = mTxs.filter((tx) => tx.type === 'income').reduce((s, x) => s + x.amount, 0);
+      const expense = mTxs.filter((tx) => tx.type === 'expense').reduce((s, x) => s + x.amount, 0);
+      return { mk, mNum, count: mTxs.length, income, expense, net: income - expense };
+    });
+    const totalIn = months.reduce((s, m) => s + m.income, 0);
+    const totalOut = months.reduce((s, m) => s + m.expense, 0);
+    return { months, count: yearNonTea.length, totalIn, totalOut, net: totalIn - totalOut };
+  }, [transactions, year]);
+
+  const handlePrintKasse = async (mode: KasseCustomPdfMode) => {
+    setPrintOpen(false);
+    await generateKasseCustomPdf(year, transactions, mode, publicConfig, privateConfig);
+  };
 
   const activeSubColor = subTabColors[`kasse:${subTab}`];
   const cardStyleFor = (key: KasseSubTab) => {
@@ -571,20 +621,53 @@ export function KassePage({
           })}
         </div>
 
-        {canEditColors && onChangeSubTabColor && (
-          <div className="pb-1.5 shrink-0">
+        <div className="flex items-center gap-2 pb-1.5 shrink-0">
+          <div ref={printMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setPrintOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#14181F] bg-white border border-[#E2E5E9] hover:border-[#14181F] hover:bg-[#F8F9FA] rounded-xl whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#0B2D59]" />
+              <span>Drucken</span>
+              <ChevronDown className="w-3 h-3 opacity-70" />
+            </button>
+            {printOpen && (
+              <div className="absolute end-0 mt-1.5 w-52 bg-white border border-[#E2E5E9] rounded-xl shadow-lg py-1.5 z-40">
+                {(
+                  [
+                    { mode: 'tea_house', tr: 'Çay Ocağı (Giriş / Çıkış)', de: 'Teehaus-Liste' },
+                    { mode: 'donations', tr: 'Tüm Bağışlar Listesi', de: 'Spendenliste (Alle)' },
+                    { mode: 'balance', tr: 'Genel Bilanço', de: 'Gesamtbilanz' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.mode}
+                    type="button"
+                    onClick={() => handlePrintKasse(item.mode)}
+                    className="w-full px-3.5 py-2 text-start text-xs font-medium text-[#14181F] hover:bg-[#F1F3F6] flex items-center gap-2 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#E3010B] shrink-0" />
+                    <span>{lang === 'de' ? item.de : item.tr}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {canEditColors && onChangeSubTabColor && (
             <SubTabPaletteButton
               lang={lang}
               label={subLabels[subTab]}
               value={activeSubColor}
               onChange={(hex) => onChangeSubTabColor(`kasse:${subTab}`, hex)}
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* Sub-Kasa KPI Strip (hidden on reports sub-tab for full focus) */}
-      {subTab !== 'reports' && (
+      {/* Sub-Kasa KPI Strip (hidden on reports, finanzamt, and stats sub-tabs) */}
+      {subTab !== 'reports' && subTab !== 'finanzamt' && subTab !== 'stats' && (
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
         <button
           type="button"
@@ -833,6 +916,116 @@ export function KassePage({
           privateConfig={privateConfig}
           preselectedMemberId={preselectedMemberId}
         />
+      )}
+
+      {subTab === 'finanzamt' && (
+        <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[#E2E5E9]">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-[#14181F]">
+                Finanzamt / Steuererklärung · {year}
+              </h2>
+              <p className="text-xs text-[#525B68] mt-0.5">
+                {lang === 'de'
+                  ? 'Alle monatlichen Einnahmen und Ausgaben ohne Teehaus / Kantine.'
+                  : lang === 'ar'
+                  ? 'جميع الإيرادات والمصروفات الشهرية باستثناء المقهى.'
+                  : 'Çay ocağı gelir ve giderleri hariç tüm gelir-giderlerin aylık dökümü.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => generateFinanzamtMonthlyPdf(year, transactions, publicConfig, privateConfig)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B2D59] hover:bg-[#E3010B] rounded-xl transition-colors cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>
+                {lang === 'de'
+                  ? 'PDF / Drucken (ohne Teehaus)'
+                  : lang === 'ar'
+                  ? 'تحميل PDF / طباعة'
+                  : 'Finanzamt PDF İndir / Drucken'}
+              </span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-px bg-[#E2E5E9] border-b border-[#E2E5E9]">
+            <div className="bg-[#F8F9FA] p-3 sm:p-4">
+              <p className="text-[11px] sm:text-xs text-[#525B68]">{t.totalIncomeLabel}</p>
+              <p className="font-mono text-sm sm:text-xl font-semibold text-[#15803D] mt-0.5 tabular-nums">
+                +{formatCurrency(finanzamtSummary.totalIn, lang)}
+              </p>
+            </div>
+            <div className="bg-[#F8F9FA] p-3 sm:p-4">
+              <p className="text-[11px] sm:text-xs text-[#525B68]">{t.totalExpenseLabel}</p>
+              <p className="font-mono text-sm sm:text-xl font-semibold text-[#B91C1C] mt-0.5 tabular-nums">
+                -{formatCurrency(finanzamtSummary.totalOut, lang)}
+              </p>
+            </div>
+            <div className="bg-[#F8F9FA] p-3 sm:p-4">
+              <p className="text-[11px] sm:text-xs text-[#525B68]">{t.netBalanceLabel}</p>
+              <p
+                className={`font-mono text-sm sm:text-xl font-semibold mt-0.5 tabular-nums ${
+                  finanzamtSummary.net >= 0 ? 'text-[#0B2D59]' : 'text-[#B91C1C]'
+                }`}
+              >
+                {formatCurrency(finanzamtSummary.net, lang)}
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm border-collapse min-w-[480px]">
+              <thead>
+                <tr className="bg-[#F8F9FA] border-b border-[#E2E5E9] text-xs font-semibold text-[#525B68]">
+                  <th className="py-2.5 px-4 text-start">{lang === 'de' ? 'Monat' : 'Ay'}</th>
+                  <th className="py-2.5 px-3 text-center">{lang === 'de' ? 'Buchungen' : 'İşlem'}</th>
+                  <th className="py-2.5 px-3 text-end">{t.incomeTitle}</th>
+                  <th className="py-2.5 px-3 text-end">{t.expenseTitle}</th>
+                  <th className="py-2.5 px-4 text-end">{t.netBalanceLabel}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E5E9]">
+                {finanzamtSummary.months.map((m) => (
+                  <tr key={m.mk} className="hover:bg-[#F8F9FA]">
+                    <td className="py-2.5 px-4 font-medium text-[#14181F]">{t.monthsLong[m.mk]}</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-xs text-[#525B68] tabular-nums">
+                      {m.count}
+                    </td>
+                    <td className="py-2.5 px-3 text-end font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                      +{formatCurrency(m.income, lang)}
+                    </td>
+                    <td className="py-2.5 px-3 text-end font-mono text-xs font-semibold text-[#B91C1C] tabular-nums">
+                      -{formatCurrency(m.expense, lang)}
+                    </td>
+                    <td className="py-2.5 px-4 text-end font-mono text-xs font-bold text-[#14181F] tabular-nums">
+                      {formatCurrency(m.net, lang)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#F1F3F6] border-t-2 border-[#CFD5DE] font-bold text-xs">
+                  <td className="py-3 px-4">{lang === 'de' ? 'Gesamtjahr' : 'Yıllık Toplam'}</td>
+                  <td className="py-3 px-3 text-center font-mono tabular-nums">{finanzamtSummary.count}</td>
+                  <td className="py-3 px-3 text-end font-mono text-[#15803D] tabular-nums">
+                    +{formatCurrency(finanzamtSummary.totalIn, lang)}
+                  </td>
+                  <td className="py-3 px-3 text-end font-mono text-[#B91C1C] tabular-nums">
+                    -{formatCurrency(finanzamtSummary.totalOut, lang)}
+                  </td>
+                  <td className="py-3 px-4 text-end font-mono text-[#0B2D59] tabular-nums">
+                    {formatCurrency(finanzamtSummary.net, lang)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {subTab === 'stats' && (
+        <KasseStatsPanel lang={lang} year={year} transactions={transactions} />
       )}
 
       {/* Add Income / Expense Modal */}

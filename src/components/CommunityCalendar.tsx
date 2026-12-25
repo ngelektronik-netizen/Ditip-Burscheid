@@ -1,5 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, LayoutGrid, ListFilter, X } from 'lucide-react';
+import {
+  Bell,
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  ListFilter,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { formatDateDisplay, todayIso } from '../lib/format';
 import {
   CALENDAR_CATEGORY_META,
@@ -10,13 +22,19 @@ import {
   getTurkishNationalDays,
 } from '../lib/holidays';
 import { getReligiousDaysForYear } from '../lib/islamic';
-import type { CommunityEvent, Language } from '../types';
+import type { CommunityEvent, EventCategory, Language } from '../types';
 
 interface CommunityCalendarProps {
   lang: Language;
   events: CommunityEvent[];
   initialYear?: number;
   defaultView?: 'monthly' | 'yearly';
+  canEditEvents?: boolean;
+  onSaveEvent?: (
+    data: Omit<CommunityEvent, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+    editId?: string,
+  ) => Promise<void>;
+  onDeleteEvent?: (id: string) => Promise<void>;
 }
 
 const MONTH_NAMES: Record<Language, string[]> = {
@@ -39,13 +57,30 @@ const ALL_CATEGORIES: CalendarCategory[] = [
   'event',
 ];
 
+const EVENT_CATS: EventCategory[] = ['religious', 'kermes', 'youth', 'women', 'meeting', 'education'];
+
+const EVENT_CAT_LABELS: Record<EventCategory, Record<Language, string>> = {
+  religious: { tr: 'Dini', de: 'Religiös', ar: 'ديني' },
+  kermes: { tr: 'Kermes', de: 'Kermes', ar: 'بازار' },
+  youth: { tr: 'Gençlik', de: 'Jugend', ar: 'الشباب' },
+  women: { tr: 'Kadın Kolları', de: 'Frauen', ar: 'النساء' },
+  meeting: { tr: 'Toplantı', de: 'Sitzung', ar: 'اجتماع' },
+  education: { tr: 'Eğitim', de: 'Bildung', ar: 'تعليم' },
+};
+
+const REMINDER_OPTIONS: Array<{ key: string; label: Record<Language, string> }> = [
+  { key: '1h', label: { tr: '1 Saat önce', de: '1 Std. vorher', ar: 'قبل ساعة' } },
+  { key: '1d', label: { tr: '1 Gün önce', de: '1 Tag vorher', ar: 'قبل يوم' } },
+  { key: '3d', label: { tr: '3 Gün önce', de: '3 Tage vorher', ar: 'قبل 3 أيام' } },
+];
+
 function toIso(y: number, mZero: number, d: number): string {
   return `${y}-${String(mZero + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
 function mondayOffset(year: number, monthZero: number): number {
-  const dow = new Date(year, monthZero, 1).getDay(); // 0=Sun..6=Sat
-  return (dow + 6) % 7; // 0=Mon..6=Sun
+  const dow = new Date(year, monthZero, 1).getDay();
+  return (dow + 6) % 7;
 }
 
 function daysInMonth(year: number, monthZero: number): number {
@@ -57,6 +92,9 @@ export function CommunityCalendar({
   events,
   initialYear,
   defaultView = 'monthly',
+  canEditEvents = false,
+  onSaveEvent,
+  onDeleteEvent,
 }: CommunityCalendarProps) {
   const now = new Date();
   const today = todayIso();
@@ -68,6 +106,19 @@ export function CommunityCalendar({
   );
   const [selectedIso, setSelectedIso] = useState<string | null>(null);
 
+  // Event add / edit / delete modal state
+  const [evtModalOpen, setEvtModalOpen] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<CommunityEvent | null>(null);
+  const [evtTitle, setEvtTitle] = useState('');
+  const [evtCat, setEvtCat] = useState<EventCategory>('religious');
+  const [evtDate, setEvtDate] = useState(today);
+  const [evtTime, setEvtTime] = useState('19:00');
+  const [evtLocation, setEvtLocation] = useState('Massiefen 1, 51399 Burscheid');
+  const [evtDesc, setEvtDesc] = useState('');
+  const [evtReminders, setEvtReminders] = useState<string[]>(['1d']);
+  const [savingEvt, setSavingEvt] = useState(false);
+  const [remindToast, setRemindToast] = useState<{ title: string; waUrl: string } | null>(null);
+
   const markers = useMemo<CalendarMarker[]>(() => {
     const deHolidays = getNrwPublicHolidays(year);
     const school = getNrwSchoolHolidays(year);
@@ -77,11 +128,7 @@ export function CommunityCalendar({
       date: rd.date,
       category: 'religious',
       title: rd.title,
-      subtitle: {
-        tr: rd.hijriLabel,
-        de: rd.hijriLabel,
-        ar: rd.hijriLabel,
-      },
+      subtitle: { tr: rd.hijriLabel, de: rd.hijriLabel, ar: rd.hijriLabel },
     }));
     const clubEvents: CalendarMarker[] = events
       .filter((ev) => ev.date?.startsWith(`${year}-`))
@@ -101,6 +148,12 @@ export function CommunityCalendar({
 
     return [...deHolidays, ...school, ...relDays, ...trDays, ...clubEvents];
   }, [year, events]);
+
+  const eventByMarkerId = useMemo(() => {
+    const map = new Map<string, CommunityEvent>();
+    for (const ev of events) map.set(`ev_${ev.id}`, ev);
+    return map;
+  }, [events]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, CalendarMarker[]>();
@@ -144,6 +197,95 @@ export function CommunityCalendar({
     const d = new Date(year, month + delta, 1);
     setYear(d.getFullYear());
     setMonth(d.getMonth());
+  };
+
+  const openAddEventForDate = (iso: string) => {
+    setEditingEvent(null);
+    setEvtTitle('');
+    setEvtCat('religious');
+    setEvtDate(iso);
+    setEvtTime('19:00');
+    setEvtLocation('Massiefen 1, 51399 Burscheid');
+    setEvtDesc('');
+    setEvtReminders(['1d']);
+    setEvtModalOpen(true);
+  };
+
+  const openEditEvent = (ev: CommunityEvent) => {
+    setEditingEvent(ev);
+    setEvtTitle(ev.title);
+    setEvtCat(ev.category);
+    setEvtDate(ev.date);
+    setEvtTime(ev.time || '');
+    setEvtLocation(ev.location || '');
+    setEvtDesc(ev.description || '');
+    setEvtReminders(Array.isArray(ev.reminders) && ev.reminders.length ? ev.reminders : ['1d']);
+    setEvtModalOpen(true);
+  };
+
+  const toggleReminderKey = (key: string) => {
+    setEvtReminders((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
+  const buildWhatsappUrl = (title: string, date: string, time?: string, location?: string, desc?: string, rems?: string[]) => {
+    const remLabels = (rems || [])
+      .map((rk) => REMINDER_OPTIONS.find((o) => o.key === rk)?.label[lang] || rk)
+      .join(', ');
+    const text = [
+      `*DITIB-Burscheid Hatırlatma / Erinnerung*`,
+      `📌 *${title}*`,
+      `📅 ${formatDateDisplay(date, lang)}${time ? ` · ${time}` : ''}`,
+      location ? `📍 ${location}` : '',
+      desc || '',
+      remLabels ? `⏰ ${remLabels}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  };
+
+  const triggerReminder = (ev: CommunityEvent) => {
+    const waUrl = buildWhatsappUrl(ev.title, ev.date, ev.time, ev.location, ev.description, ev.reminders);
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'granted') {
+        try {
+          new Notification(`DITIB-Burscheid: ${ev.title}`, {
+            body: `${formatDateDisplay(ev.date, lang)} ${ev.time || ''} ${ev.location || ''}`.trim(),
+            icon: '/app-icon.png',
+          });
+        } catch {
+          // ignore
+        }
+      } else if (Notification.permission === 'default') {
+        void Notification.requestPermission();
+      }
+    }
+    setRemindToast({ title: ev.title, waUrl });
+  };
+
+  const handleSaveEventForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveEvent || !evtTitle.trim()) return;
+    setSavingEvt(true);
+    try {
+      await onSaveEvent(
+        {
+          title: evtTitle.trim(),
+          category: evtCat,
+          date: evtDate,
+          time: evtTime.trim(),
+          location: evtLocation.trim(),
+          description: evtDesc.trim(),
+          reminders: evtReminders,
+        },
+        editingEvent?.id,
+      );
+      setEvtModalOpen(false);
+    } finally {
+      setSavingEvt(false);
+    }
   };
 
   const selectedItems = selectedIso ? byDate.get(selectedIso) || [] : [];
@@ -267,11 +409,7 @@ export function CommunityCalendar({
                 <div className="flex items-center justify-between gap-1 w-full">
                   <span
                     className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold tabular-nums ${
-                      isToday
-                        ? 'bg-[#E3010B] text-white'
-                        : meta
-                        ? ''
-                        : 'text-[#14181F]'
+                      isToday ? 'bg-[#E3010B] text-white' : meta ? '' : 'text-[#14181F]'
                     }`}
                     style={!isToday && meta ? { color: meta.text } : undefined}
                   >
@@ -330,10 +468,8 @@ export function CommunityCalendar({
             </h2>
             <p className="text-xs text-[#525B68]">
               {lang === 'de'
-                ? 'NRW Feiertage, Schulferien, islamische & türkische Gedenktage'
-                : lang === 'ar'
-                ? 'عطلات ألمانيا والمدارس والمناسبات الدينية والوطنية'
-                : 'Almanya (NRW) resmi & okul tatilleri, dini günler ve Türkiye milli günleri'}
+                ? 'NRW Feiertage, Schulferien, islamische & türkische Gedenktage — Tag anklicken für Termin'
+                : 'Almanya (NRW) resmi & okul tatilleri, dini ve milli günler — etkinlik eklemek için güne tıklayın'}
             </p>
           </div>
         </div>
@@ -386,6 +522,34 @@ export function CommunityCalendar({
         </div>
       </div>
 
+      {remindToast && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#F0FDF4] border border-[#15803D]/35 text-xs">
+          <span className="font-semibold text-[#15803D] flex items-center gap-1.5">
+            <Bell className="w-4 h-4" />
+            {lang === 'de'
+              ? `Erinnerung aktiviert: "${remindToast.title}"`
+              : `Hatırlatma gönderildi: "${remindToast.title}"`}
+          </span>
+          <div className="flex items-center gap-2">
+            <a
+              href={remindToast.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#15803D] text-white font-bold"
+            >
+              <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={() => setRemindToast(null)}
+              className="p-1 text-[#525B68] hover:text-[#14181F] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Category Legend / Filters */}
       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E2E5E9]">
         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#525B68] me-1">
@@ -433,26 +597,65 @@ export function CommunityCalendar({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {monthMarkersSummary.map((m) => {
                   const meta = CALENDAR_CATEGORY_META[m.category];
+                  const ev = eventByMarkerId.get(m.id);
                   return (
                     <div
                       key={m.id}
                       style={{ backgroundColor: meta.softBg, borderColor: meta.border }}
-                      className="rounded-xl border px-3 py-2 flex items-start gap-2.5"
+                      className="rounded-xl border px-3 py-2 flex items-start justify-between gap-2"
                     >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full mt-1 shrink-0"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-mono font-semibold" style={{ color: meta.text }} dir="ltr">
-                          {formatDateDisplay(m.date, lang)}
-                          {m.endDate && m.endDate !== m.date ? ` – ${formatDateDisplay(m.endDate, lang)}` : ''}
-                        </p>
-                        <p className="text-xs font-bold text-[#14181F] leading-snug">{m.title[lang]}</p>
-                        {m.subtitle?.[lang] && (
-                          <p className="text-[11px] text-[#525B68]">{m.subtitle[lang]}</p>
-                        )}
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full mt-1 shrink-0"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-mono font-semibold" style={{ color: meta.text }} dir="ltr">
+                            {formatDateDisplay(m.date, lang)}
+                            {m.endDate && m.endDate !== m.date ? ` – ${formatDateDisplay(m.endDate, lang)}` : ''}
+                          </p>
+                          <p className="text-xs font-bold text-[#14181F] leading-snug">{m.title[lang]}</p>
+                          {m.subtitle?.[lang] && (
+                            <p className="text-[11px] text-[#525B68]">{m.subtitle[lang]}</p>
+                          )}
+                        </div>
                       </div>
+                      {ev && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => triggerReminder(ev)}
+                            title="Hatırlat"
+                            className="p-1 rounded text-[#15803D] hover:bg-white/70 cursor-pointer"
+                          >
+                            <Bell className="w-3.5 h-3.5" />
+                          </button>
+                          {canEditEvents && onSaveEvent && (
+                            <button
+                              type="button"
+                              onClick={() => openEditEvent(ev)}
+                              title="Düzenle"
+                              className="p-1 rounded text-[#525B68] hover:bg-white/70 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {canEditEvents && onDeleteEvent && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm('Bu etkinliği silmek istiyor musunuz?')) {
+                                  void onDeleteEvent(ev.id);
+                                }
+                              }}
+                              title="Sil"
+                              className="p-1 rounded text-[#E3010B] hover:bg-white/70 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -484,21 +687,34 @@ export function CommunityCalendar({
         </div>
       )}
 
-      {/* Selected Day Detail Card */}
+      {/* Selected Day Detail Card (Click day -> Add / Edit / Delete / Remind) */}
       {selectedIso && (
-        <div className="p-4 rounded-xl bg-[#F8F9FA] border border-[#E2E5E9] space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+        <div className="p-4 rounded-xl bg-[#F8F9FA] border border-[#E2E5E9] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-[#14181F] font-mono" dir="ltr">
               {formatDateDisplay(selectedIso, lang)}
             </h3>
-            <button
-              type="button"
-              onClick={() => setSelectedIso(null)}
-              className="p-1 rounded-lg text-[#525B68] hover:bg-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              {canEditEvents && onSaveEvent && (
+                <button
+                  type="button"
+                  onClick={() => openAddEventForDate(selectedIso)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {lang === 'de' ? 'Termin hinzufügen' : 'Etkinlik Ekle'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIso(null)}
+                className="p-1 rounded-lg text-[#525B68] hover:bg-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
+
           {selectedItems.length === 0 ? (
             <p className="text-xs text-[#525B68]">
               {lang === 'de'
@@ -508,31 +724,224 @@ export function CommunityCalendar({
                 : 'Bu gün için kayıtlı tatil veya etkinlik bulunmuyor.'}
             </p>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {selectedItems.map((it) => {
                 const meta = CALENDAR_CATEGORY_META[it.category];
+                const ev = eventByMarkerId.get(it.id);
                 return (
                   <div
                     key={it.id}
                     style={{ backgroundColor: meta.softBg, borderColor: meta.border }}
-                    className="px-3 py-2 rounded-lg border flex items-start gap-2.5"
+                    className="px-3 py-2.5 rounded-lg border flex flex-wrap items-start justify-between gap-2"
                   >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full mt-1 shrink-0"
-                      style={{ backgroundColor: meta.color }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#14181F]">{it.title[lang]}</p>
-                      <p className="text-[11px]" style={{ color: meta.text }}>
-                        {meta.label[lang]}
-                        {it.subtitle?.[lang] ? ` · ${it.subtitle[lang]}` : ''}
-                      </p>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full mt-1 shrink-0"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#14181F]">{it.title[lang]}</p>
+                        <p className="text-[11px]" style={{ color: meta.text }}>
+                          {meta.label[lang]}
+                          {it.subtitle?.[lang] ? ` · ${it.subtitle[lang]}` : ''}
+                        </p>
+                        {ev?.reminders && ev.reminders.length > 0 && (
+                          <p className="text-[10px] text-[#525B68] mt-0.5">
+                            ⏰ {ev.reminders.map((rk) => REMINDER_OPTIONS.find((o) => o.key === rk)?.label[lang] || rk).join(' · ')}
+                          </p>
+                        )}
+                      </div>
                     </div>
+                    {ev && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => triggerReminder(ev)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-white border border-[#15803D]/35 text-[#15803D] rounded-lg hover:bg-[#F0FDF4] cursor-pointer"
+                        >
+                          <Bell className="w-3 h-3" />
+                          {lang === 'de' ? 'Erinnern' : 'Hatırlat'}
+                        </button>
+                        {canEditEvents && onSaveEvent && (
+                          <button
+                            type="button"
+                            onClick={() => openEditEvent(ev)}
+                            className="p-1.5 rounded-lg bg-white border border-[#E2E5E9] text-[#525B68] hover:text-[#14181F] cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canEditEvents && onDeleteEvent && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm('Bu etkinliği silmek istiyor musunuz?')) {
+                                void onDeleteEvent(ev.id);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-white border border-[#E3010B]/30 text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Event Add / Edit Modal with Reminder Time Checkboxes */}
+      {evtModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto shadow-xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9]">
+              <h3 className="text-base font-bold text-[#14181F]">
+                {editingEvent
+                  ? lang === 'de' ? 'Termin bearbeiten' : 'Etkinliği Düzenle'
+                  : lang === 'de' ? 'Neuer Termin' : 'Yeni Etkinlik Ekle'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEvtModalOpen(false)}
+                className="text-[#525B68] hover:text-[#14181F] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEventForm} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#525B68] mb-1">
+                  {lang === 'de' ? 'Titel' : 'Başlık'} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={160}
+                  value={evtTitle}
+                  onChange={(e) => setEvtTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525B68] mb-1">
+                    {lang === 'de' ? 'Kategorie' : 'Kategori'}
+                  </label>
+                  <select
+                    value={evtCat}
+                    onChange={(e) => setEvtCat(e.target.value as EventCategory)}
+                    className="w-full px-2 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white"
+                  >
+                    {EVENT_CATS.map((c) => (
+                      <option key={c} value={c}>{EVENT_CAT_LABELS[c][lang]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525B68] mb-1">
+                    {lang === 'de' ? 'Datum' : 'Tarih'}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={evtDate}
+                    onChange={(e) => setEvtDate(e.target.value)}
+                    className="w-full px-2 py-2 text-sm border border-[#E2E5E9] rounded-xl tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525B68] mb-1">
+                    {lang === 'de' ? 'Uhrzeit' : 'Saat'}
+                  </label>
+                  <input
+                    type="text"
+                    value={evtTime}
+                    onChange={(e) => setEvtTime(e.target.value)}
+                    placeholder="19:00"
+                    className="w-full px-2 py-2 text-sm border border-[#E2E5E9] rounded-xl font-mono"
+                    dir="ltr"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#525B68] mb-1">
+                  {lang === 'de' ? 'Ort' : 'Yer'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={evtLocation}
+                  onChange={(e) => setEvtLocation(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#525B68] mb-1">
+                  {lang === 'de' ? 'Beschreibung' : 'Açıklama'}
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={1200}
+                  value={evtDesc}
+                  onChange={(e) => setEvtDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl"
+                />
+              </div>
+
+              {/* Reminder Checkboxes */}
+              <div className="p-3.5 rounded-xl bg-[#F8F9FA] border border-[#E2E5E9] space-y-2">
+                <p className="text-xs font-bold text-[#14181F] flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-[#E3010B]" />
+                  {lang === 'de' ? 'Erinnerungszeiten wählen:' : 'Hatırlatma zamanları:'}
+                </p>
+                <div className="flex flex-wrap gap-3 text-xs font-medium">
+                  {REMINDER_OPTIONS.map((opt) => (
+                    <label key={opt.key} className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={evtReminders.includes(opt.key)}
+                        onChange={() => toggleReminderKey(opt.key)}
+                        className="w-4 h-4 accent-[#E3010B]"
+                      />
+                      <span>{opt.label[lang]}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E5E9]">
+                <a
+                  href={buildWhatsappUrl(evtTitle || 'Etkinlik', evtDate, evtTime, evtLocation, evtDesc, evtReminders)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#15803D] bg-[#F0FDF4] border border-[#15803D]/35 rounded-xl"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  WhatsApp {lang === 'de' ? 'Erinnerung' : 'Hatırlat'}
+                </a>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEvtModalOpen(false)}
+                    className="px-4 py-2 text-sm font-medium border border-[#E2E5E9] rounded-xl cursor-pointer"
+                  >
+                    {lang === 'de' ? 'Abbrechen' : 'İptal'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEvt}
+                    className="px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingEvt ? '...' : lang === 'de' ? 'Speichern' : 'Kaydet'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </section>

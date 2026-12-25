@@ -1,0 +1,23 @@
+{
+  "name": "DITIB-Burscheid",
+  "short_name": "DITIB Burscheid",
+  "description": "DITIB-Burscheid Türkisch Islamischer Kultur Verein e. V.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#E3010B",
+  "icons": [
+    {
+      "src": "/app-icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -3,11 +3,13 @@ import type { User } from 'firebase/auth';
 import {
   Camera,
   Check,
+  ChevronDown,
   FileSpreadsheet,
   FileText,
   Hash,
   Pencil,
   Plus,
+  Printer,
   Search,
   Trash2,
   UserCheck,
@@ -33,15 +35,21 @@ import {
   splitFullName,
   todayIso,
 } from '../lib/format';
+import { DEFAULT_MEMBERS_SUB_ORDER, mergeOrderWithDefaults } from '../lib/order';
+import { generateMembersListPdf, type MembersPdfMode } from '../lib/pdf';
+import { DEFAULT_PUBLIC_CONFIG } from '../lib/seedData';
 import {
   type CashTransaction,
   type Language,
   type Member,
   type MemberStatus,
+  type MembersSubTab,
   type MemberYearPayment,
   MONTH_KEYS,
   type MonthKey,
   type PaymentMethod,
+  type PrivateConfig,
+  type PublicConfig,
 } from '../types';
 import { MemberProfilePage } from './MemberProfilePage';
 
@@ -76,6 +84,9 @@ interface MembersPageProps {
   ownPhotoUrl?: string | null;
   onUpdateOwnPhoto?: (memberId: string | null, dataUrl: string | null) => Promise<void>;
   onOpenLogin?: () => void;
+  subTabOrder?: MembersSubTab[];
+  publicConfig?: PublicConfig;
+  privateConfig?: PrivateConfig | null;
   subTabColors?: Record<string, string>;
   onChangeSubTabColor?: (key: string, color: string | null) => void;
   canEditColors?: boolean;
@@ -109,12 +120,33 @@ export function MembersPage({
   ownPhotoUrl = null,
   onUpdateOwnPhoto,
   onOpenLogin,
+  subTabOrder,
+  publicConfig,
+  privateConfig = null,
   subTabColors = {},
   onChangeSubTabColor,
   canEditColors = false,
 }: MembersPageProps) {
   const [subTab, setSubTab] = useState<'list' | 'profile'>(
     !canViewList ? 'profile' : initialSubTab || 'list',
+  );
+  const [printOpen, setPrintOpen] = useState(false);
+  const printMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!printOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setPrintOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [printOpen]);
+
+  const orderedSubTabs = useMemo(
+    () => mergeOrderWithDefaults(subTabOrder, DEFAULT_MEMBERS_SUB_ORDER),
+    [subTabOrder],
   );
 
   useEffect(() => {
@@ -337,63 +369,69 @@ export function MembersPage({
   const profileColor = subTabColors['members:profile'];
   const activeColor = subTab === 'list' ? listColor : profileColor;
 
+  const handlePrintList = async (mode: MembersPdfMode) => {
+    setPrintOpen(false);
+    await generateMembersListPdf(
+      members,
+      year,
+      yearPayments,
+      mode,
+      publicConfig || DEFAULT_PUBLIC_CONFIG,
+      privateConfig,
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Registerkarte Sub-Tabs: Üye Listesi | Profilim */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9]">
         <div className="flex flex-wrap items-center gap-1.5">
-          {canViewList && (
-            <button
-              type="button"
-              onClick={() => setSubTab('list')}
-              style={
-                listColor
-                  ? {
-                      backgroundColor: listColor,
-                      color: getSubTabTextColor(listColor),
-                      borderColor: subTab === 'list' ? '#E3010B' : 'rgba(0,0,0,0.12)',
-                    }
-                  : undefined
-              }
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-all cursor-pointer ${
-                !listColor
-                  ? subTab === 'list'
-                    ? 'bg-[#E3010B] text-white border-[#E3010B]'
-                    : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
-                  : subTab === 'list'
-                  ? 'ring-2 ring-[#E3010B]/40'
-                  : 'opacity-85 hover:opacity-100'
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              {lang === 'de' ? 'Mitgliederliste' : lang === 'ar' ? 'قائمة الأعضاء' : 'Üye Listesi'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setSubTab('profile')}
-            style={
-              profileColor
-                ? {
-                    backgroundColor: profileColor,
-                    color: getSubTabTextColor(profileColor),
-                    borderColor: subTab === 'profile' ? '#E3010B' : 'rgba(0,0,0,0.12)',
-                  }
-                : undefined
-            }
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-all cursor-pointer ${
-              !profileColor
-                ? subTab === 'profile'
-                  ? 'bg-[#E3010B] text-white border-[#E3010B]'
-                  : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
-                : subTab === 'profile'
-                ? 'ring-2 ring-[#E3010B]/40'
-                : 'opacity-85 hover:opacity-100'
-            }`}
-          >
-            <UserCheck className="w-4 h-4" />
-            {lang === 'de' ? 'Mein Profil' : lang === 'ar' ? 'ملفي الشخصي' : 'Profilim'}
-          </button>
+          {orderedSubTabs.map((key) => {
+            if (key === 'list' && !canViewList) return null;
+            const isList = key === 'list';
+            const color = isList ? listColor : profileColor;
+            const active = subTab === key;
+            const Icon = isList ? Users : UserCheck;
+            const label = isList
+              ? lang === 'de'
+                ? 'Mitgliederliste'
+                : lang === 'ar'
+                ? 'قائمة الأعضاء'
+                : 'Üye Listesi'
+              : lang === 'de'
+              ? 'Mein Profil'
+              : lang === 'ar'
+              ? 'ملفي الشخصي'
+              : 'Profilim';
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSubTab(key)}
+                style={
+                  color
+                    ? {
+                        backgroundColor: color,
+                        color: getSubTabTextColor(color),
+                        borderColor: active ? '#E3010B' : 'rgba(0,0,0,0.12)',
+                      }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-all cursor-pointer ${
+                  !color
+                    ? active
+                      ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                      : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
+                    : active
+                    ? 'ring-2 ring-[#E3010B]/40'
+                    : 'opacity-85 hover:opacity-100'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {label}
+              </button>
+            );
+          })}
         </div>
 
         {canEditColors && onChangeSubTabColor && (
@@ -424,7 +462,7 @@ export function MembersPage({
       ) : (
       <>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[#E2E5E9]">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-[#E2E5E9]">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#14181F]">
             {t.membersTitle}
@@ -434,6 +472,7 @@ export function MembersPage({
           </p>
         </div>
 
+        {/* Exact requested order: Sene (+), +Üye Ekle, ID-Düzenle, Excel Yükle, Drucken */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <YearSelector
             lang={lang}
@@ -443,6 +482,14 @@ export function MembersPage({
             onAddYear={onAddYear}
             ariaLabel={t.fiscalYearLabel}
           />
+          <button
+            type="button"
+            onClick={openNewForm}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            {t.addMemberBtn}
+          </button>
           {members.length > 0 && (
             <button
               type="button"
@@ -458,17 +505,7 @@ export function MembersPage({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B2D59] bg-white border border-[#0B2D59]/35 hover:bg-[#EFF6FF] rounded-xl transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               <Hash className="w-3.5 h-3.5" />
-              {lang === 'de'
-                ? missingIdCount > 0
-                  ? `Alle IDs (E/K) ordnen (${missingIdCount})`
-                  : 'Alle IDs (E/K) angleichen'
-                : lang === 'ar'
-                ? missingIdCount > 0
-                  ? `توحيد الأرقام (${missingIdCount})`
-                  : 'توحيد الأرقام (E/K)'
-                : missingIdCount > 0
-                ? `ID Düzenle E/K (${missingIdCount})`
-                : 'Tüm ID’leri Düzenle (E/K)'}
+              {missingIdCount > 0 ? `ID-Düzenle (${missingIdCount})` : 'ID-Düzenle'}
             </button>
           )}
           <button
@@ -479,14 +516,40 @@ export function MembersPage({
             <FileSpreadsheet className="w-4 h-4" />
             {lang === 'de' ? 'Excel-Import' : lang === 'ar' ? 'استيراد Excel' : 'Excel Yükle'}
           </button>
-          <button
-            type="button"
-            onClick={openNewForm}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            {t.addMemberBtn}
-          </button>
+          <div ref={printMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setPrintOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#14181F] bg-white border border-[#E2E5E9] hover:border-[#14181F] hover:bg-[#F8F9FA] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-[#0B2D59]" />
+              <span>Drucken</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+            </button>
+            {printOpen && (
+              <div className="absolute end-0 mt-1.5 w-56 bg-white border border-[#E2E5E9] rounded-xl shadow-lg py-1.5 z-40">
+                {(
+                  [
+                    { mode: 'all', tr: 'Üye Listesi', de: 'Mitgliederliste (Gesamt)' },
+                    { mode: 'cash', tr: 'Elden Aidat Listesi', de: 'Barzahler-Liste (Elden)' },
+                    { mode: 'bank', tr: 'Banka Aidat Listesi', de: 'Überweisung-Liste (Bank)' },
+                    { mode: 'male', tr: 'Erkek Üye Listesi (E)', de: 'Herren-Liste (E)' },
+                    { mode: 'female', tr: 'Kadın Üye Listesi (K)', de: 'Damen-Liste (K)' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.mode}
+                    type="button"
+                    onClick={() => handlePrintList(item.mode)}
+                    className="w-full px-3.5 py-2 text-start text-xs font-medium text-[#14181F] hover:bg-[#F1F3F6] flex items-center gap-2 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#E3010B] shrink-0" />
+                    <span>{lang === 'de' ? item.de : item.tr}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

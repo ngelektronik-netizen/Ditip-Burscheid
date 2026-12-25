@@ -1,4 +1,4 @@
-import type { CommitteeGroup, KasseSubTab, NavTab } from '../types';
+import type { CommitteeGroup, HomeSubTab, KasseSubTab, MembersSubTab, NavTab } from '../types';
 
 export const LAYOUT_ORDER_STORAGE_KEY = 'ditib_layout_order_v1';
 
@@ -11,6 +11,19 @@ export const DEFAULT_TAB_ORDER: NavTab[] = [
   'access',
 ];
 
+export const DEFAULT_HOME_SUB_ORDER: HomeSubTab[] = [
+  'board',
+  'prayers',
+  'religious',
+  'association',
+  'gallery',
+];
+
+export const DEFAULT_MEMBERS_SUB_ORDER: MembersSubTab[] = [
+  'list',
+  'profile',
+];
+
 export const DEFAULT_KASSE_SUB_ORDER: KasseSubTab[] = [
   'all',
   'tea_house',
@@ -18,7 +31,9 @@ export const DEFAULT_KASSE_SUB_ORDER: KasseSubTab[] = [
   'contribution_cash',
   'donation',
   'expenses',
+  'finanzamt',
   'reports',
+  'stats',
 ];
 
 export const DEFAULT_COMMITTEE_ORDER: CommitteeGroup[] = [
@@ -29,11 +44,13 @@ export const DEFAULT_COMMITTEE_ORDER: CommitteeGroup[] = [
 
 export interface LayoutOrderConfig {
   tabOrder: NavTab[];
+  homeSubOrder: HomeSubTab[];
+  membersSubOrder: MembersSubTab[];
   kasseSubOrder: KasseSubTab[];
   committeeOrder: CommitteeGroup[];
 }
 
-function mergeWithDefaults<T extends string>(saved: unknown, defaults: T[]): T[] {
+export function mergeOrderWithDefaults<T extends string>(saved: unknown, defaults: T[]): T[] {
   if (!Array.isArray(saved)) return [...defaults];
   const valid = saved.filter((item): item is T => defaults.includes(item as T));
   const unique = Array.from(new Set(valid));
@@ -47,9 +64,11 @@ export function loadLayoutOrder(): LayoutOrderConfig {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LayoutOrderConfig>;
       return {
-        tabOrder: mergeWithDefaults(parsed.tabOrder, DEFAULT_TAB_ORDER),
-        kasseSubOrder: mergeWithDefaults(parsed.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
-        committeeOrder: mergeWithDefaults(parsed.committeeOrder, DEFAULT_COMMITTEE_ORDER),
+        tabOrder: mergeOrderWithDefaults(parsed.tabOrder, DEFAULT_TAB_ORDER),
+        homeSubOrder: mergeOrderWithDefaults(parsed.homeSubOrder, DEFAULT_HOME_SUB_ORDER),
+        membersSubOrder: mergeOrderWithDefaults(parsed.membersSubOrder, DEFAULT_MEMBERS_SUB_ORDER),
+        kasseSubOrder: mergeOrderWithDefaults(parsed.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
+        committeeOrder: mergeOrderWithDefaults(parsed.committeeOrder, DEFAULT_COMMITTEE_ORDER),
       };
     }
   } catch {
@@ -57,6 +76,8 @@ export function loadLayoutOrder(): LayoutOrderConfig {
   }
   return {
     tabOrder: [...DEFAULT_TAB_ORDER],
+    homeSubOrder: [...DEFAULT_HOME_SUB_ORDER],
+    membersSubOrder: [...DEFAULT_MEMBERS_SUB_ORDER],
     kasseSubOrder: [...DEFAULT_KASSE_SUB_ORDER],
     committeeOrder: [...DEFAULT_COMMITTEE_ORDER],
   };

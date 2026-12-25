@@ -61,9 +61,55 @@ async function getMosqueHeaderDataUrl(): Promise<string | null> {
   return cachedMosqueHeaderDataUrl;
 }
 
+async function tintImageToRed(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const data = imageData.data;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const a = data[i + 3];
+          if (a > 20) {
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            if (lum < 0.88) {
+              // Map dark/ink pixels into rich DITIB red (#C81018)
+              const strength = Math.max(0, Math.min(1, 1 - lum * 0.65));
+              data[i] = Math.round(205 - (1 - strength) * 20);
+              data[i + 1] = Math.round(18 + (1 - strength) * 65);
+              data[i + 2] = Math.round(24 + (1 - strength) * 65);
+            }
+          }
+        }
+        ctx.putImageData(imageData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 async function getStampDataUrl(): Promise<string | null> {
   if (cachedStampDataUrl) return cachedStampDataUrl;
-  cachedStampDataUrl = await fetchImageAsDataUrl('/assets/ditib-burscheid-stamp.png');
+  const raw = await fetchImageAsDataUrl('/assets/ditib-burscheid-stamp.png');
+  if (!raw) return null;
+  cachedStampDataUrl = await tintImageToRed(raw);
   return cachedStampDataUrl;
 }
 
@@ -863,9 +909,9 @@ export async function generateBeitragCertificatePdf(
     align: 'center',
   });
 
-  // Circular blue stamp (right)
+  // Circular red stamp overlapping the signature area
   if (stampImg) {
-    doc.addImage(stampImg, 'PNG', pageW - marginX - 50, footerBaseY - 36, 48, 47.5);
+    doc.addImage(stampImg, 'PNG', sigCenterX - 18, footerBaseY - 34, 46, 45.5);
   }
 
   // Subtle bottom address footer
@@ -885,4 +931,295 @@ export async function generateBeitragCertificatePdf(
 
 function sigDataUrlFormat(url: string): 'PNG' | 'JPEG' {
   return url.startsWith('data:image/jpeg') || url.startsWith('data:image/jpg') ? 'JPEG' : 'PNG';
+}
+
+export type MembersPdfMode = 'all' | 'cash' | 'bank' | 'male' | 'female';
+
+export async function generateMembersListPdf(
+  members: Member[],
+  year: number,
+  yearPayments: Record<string, MemberYearPayment>,
+  mode: MembersPdfMode,
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+): Promise<void> {
+  const modeMeta: Record<MembersPdfMode, { title: string; file: string }> = {
+    all: { title: 'Mitgliederliste (Gesamt)', file: 'Mitgliederliste' },
+    cash: { title: 'Mitgliederliste - Barzahler (Elden Aidat)', file: 'Elden-Aidat-Listesi' },
+    bank: { title: 'Mitgliederliste - Ueberweisung (Banka Aidat)', file: 'Banka-Aidat-Listesi' },
+    male: { title: 'Mitgliederliste - Herren (Erkek / E)', file: 'Erkek-Uye-Listesi' },
+    female: { title: 'Mitgliederliste - Damen (Kadin / K)', file: 'Kadin-Uye-Listesi' },
+  };
+
+  const filtered = [...members]
+    .filter((m) => {
+      if (mode === 'cash') return m.paymentMethod === 'cash';
+      if (mode === 'bank') return m.paymentMethod === 'bank';
+      if (mode === 'male') return (m.memberNo || '').trim().toUpperCase().startsWith('E');
+      if (mode === 'female') return (m.memberNo || '').trim().toUpperCase().startsWith('K');
+      return true;
+    })
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'tr', { sensitivity: 'base' }));
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    `${modeMeta[mode].title} · ${year}`,
+    `Anzahl Mitglieder: ${filtered.length} · Erstellt am ${formatDateDisplay(new Date().toISOString().slice(0, 10), 'de')}`,
+  );
+
+  let sumExpected = 0;
+  let sumPaid = 0;
+
+  const body = filtered.map((m, idx) => {
+    const pay = yearPayments[m.id];
+    const paidMonths = MONTH_KEYS.filter((k) => Boolean(pay?.months?.[k])).length;
+    const annualExpected = (m.monthlyFee || 0) * 12;
+    const annualPaid = paidMonths * (m.monthlyFee || 0);
+    sumExpected += annualExpected;
+    sumPaid += annualPaid;
+    return [
+      String(idx + 1),
+      pdfSafe(m.memberNo || '-'),
+      pdfSafe(m.fullName),
+      pdfSafe(m.phone || '-'),
+      m.paymentMethod === 'bank' ? 'Bank' : 'Bar',
+      pdfSafe(`${formatCurrencyPlain(m.monthlyFee || 0).replace('€', 'EUR')}`),
+      `${paidMonths}/12`,
+      pdfSafe(`${formatCurrencyPlain(annualPaid).replace('€', 'EUR')}`),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: yStart,
+    margin: { left: 12, right: 12 },
+    theme: 'striped',
+    styles: { fontSize: 8.5, cellPadding: 2.2 },
+    headStyles: { fillColor: [200, 16, 24], textColor: [255, 255, 255] },
+    head: [['Nr.', 'ID', 'Name / Vorname', 'Telefon', 'Zahlung', 'Monatl.', 'Monate', `Bezahlt ${year}`]],
+    body: body.length > 0 ? body : [['-', '-', 'Keine Mitglieder gefunden', '-', '-', '-', '-', '-']],
+    foot: [
+      [
+        '',
+        '',
+        `Gesamt (${filtered.length} Mitglieder)`,
+        '',
+        '',
+        '',
+        '',
+        pdfSafe(
+          `${formatCurrencyPlain(sumPaid).replace('€', 'EUR')} / ${formatCurrencyPlain(sumExpected).replace('€', 'EUR')}`,
+        ),
+      ],
+    ],
+    footStyles: { fillColor: [241, 243, 246], textColor: [20, 24, 31], fontStyle: 'bold' },
+  });
+
+  doc.save(`Ditib-Burscheid-${modeMeta[mode].file}-${year}.pdf`);
+}
+
+export function isTeaHouseCategory(cat: string): boolean {
+  return cat === 'tea_house' || cat === 'canteen_expense';
+}
+
+const DE_MONTH_SHORT = [
+  'Januar', 'Februar', 'Maerz', 'April', 'Mai', 'Juni',
+  'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember',
+];
+
+export async function generateFinanzamtMonthlyPdf(
+  year: number,
+  transactions: CashTransaction[],
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+): Promise<void> {
+  const filtered = transactions.filter((tx) => tx.year === year && !isTeaHouseCategory(tx.category));
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    `Finanzamt / Steuererklaerung ${year} (ohne Teehaus)`,
+    `Monatliche Aufstellung aller Einnahmen und Ausgaben exkl. Cay Ocagi / Kantine · Erstellt am ${formatDateDisplay(
+      new Date().toISOString().slice(0, 10),
+      'de',
+    )}`,
+  );
+
+  let grandIn = 0;
+  let grandOut = 0;
+  const monthlyRows = DE_MONTH_SHORT.map((name, i) => {
+    const mNum = i + 1;
+    const mTxs = filtered.filter((tx) => tx.month === mNum);
+    const inc = mTxs.filter((tx) => tx.type === 'income').reduce((s, x) => s + x.amount, 0);
+    const exp = mTxs.filter((tx) => tx.type === 'expense').reduce((s, x) => s + x.amount, 0);
+    grandIn += inc;
+    grandOut += exp;
+    return [
+      `${String(mNum).padStart(2, '0')} - ${name}`,
+      String(mTxs.length),
+      pdfSafe(formatCurrencyPlain(inc).replace('€', 'EUR')),
+      pdfSafe(formatCurrencyPlain(exp).replace('€', 'EUR')),
+      pdfSafe(formatCurrencyPlain(inc - exp).replace('€', 'EUR')),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: yStart,
+    margin: { left: 15, right: 15 },
+    theme: 'grid',
+    styles: { fontSize: 9, cellPadding: 2.8 },
+    headStyles: { fillColor: [11, 45, 89], textColor: [255, 255, 255] },
+    head: [['Monat', 'Buchungen', 'Einnahmen', 'Ausgaben', 'Saldo']],
+    body: monthlyRows,
+    foot: [
+      [
+        'Gesamtjahr',
+        String(filtered.length),
+        pdfSafe(formatCurrencyPlain(grandIn).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(grandOut).replace('€', 'EUR')),
+        pdfSafe(formatCurrencyPlain(grandIn - grandOut).replace('€', 'EUR')),
+      ],
+    ],
+    footStyles: { fillColor: [241, 243, 246], textColor: [20, 24, 31], fontStyle: 'bold' },
+  });
+
+  const catTotals = new Map<string, { type: string; count: number; amount: number }>();
+  for (const tx of filtered) {
+    const prev = catTotals.get(tx.category) || { type: tx.type, count: 0, amount: 0 };
+    prev.count += 1;
+    prev.amount += tx.amount;
+    catTotals.set(tx.category, prev);
+  }
+
+  const afterMonthY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? yStart + 90;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(20, 24, 31);
+  doc.text('Kategorienuebersicht (ohne Teehaus / Cay Ocagi)', 15, afterMonthY + 10);
+
+  autoTable(doc, {
+    startY: afterMonthY + 13,
+    margin: { left: 15, right: 15 },
+    theme: 'striped',
+    styles: { fontSize: 8.5, cellPadding: 2.3 },
+    headStyles: { fillColor: [200, 16, 24], textColor: [255, 255, 255] },
+    head: [['Art', 'Kategorie', 'Anzahl', 'Summe']],
+    body:
+      catTotals.size > 0
+        ? Array.from(catTotals.entries()).map(([cat, v]) => [
+            v.type === 'income' ? 'Einnahme' : 'Ausgabe',
+            pdfSafe(DE_CATEGORY_LABELS[cat] || cat),
+            String(v.count),
+            pdfSafe(`${v.type === 'expense' ? '-' : ''}${formatCurrencyPlain(v.amount).replace('€', 'EUR')}`),
+          ])
+        : [['-', 'Keine Buchungen', '0', '0,00 EUR']],
+  });
+
+  doc.addPage();
+  const detailStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    `Einzelbuchungen ${year} (ohne Teehaus)`,
+    `Belegliste fuer Steuerberater / Finanzamt · ${filtered.length} Buchungen`,
+  );
+
+  const sorted = [...filtered].sort((a, b) => a.date.localeCompare(b.date));
+  autoTable(doc, {
+    startY: detailStart,
+    margin: { left: 12, right: 12 },
+    theme: 'striped',
+    styles: { fontSize: 7.8, cellPadding: 1.9 },
+    headStyles: { fillColor: [20, 24, 31], textColor: [255, 255, 255] },
+    head: [['Datum', 'Beleg', 'Art', 'Kategorie', 'Name / Beschreibung', 'Zahlung', 'Betrag']],
+    body:
+      sorted.length > 0
+        ? sorted.map((t) => [
+            formatDateDisplay(t.date, 'de'),
+            pdfSafe(t.receiptNo || '-'),
+            t.type === 'income' ? 'Ein' : 'Aus',
+            pdfSafe(DE_CATEGORY_LABELS[t.category] || t.category),
+            pdfSafe([t.personName, t.description, t.notes].filter(Boolean).join(' · ').slice(0, 52)),
+            t.paymentMethod === 'bank' ? 'Bank' : 'Bar',
+            pdfSafe(`${t.type === 'expense' ? '-' : ''}${formatCurrencyPlain(t.amount).replace('€', 'EUR')}`),
+          ])
+        : [['-', '-', '-', 'Keine Buchungen vorhanden', '-', '-', '-']],
+  });
+
+  doc.save(`Ditib-Burscheid-Finanzamt-Ohne-Teehaus-${year}.pdf`);
+}
+
+export type KasseCustomPdfMode = 'tea_house' | 'donations' | 'balance';
+
+export async function generateKasseCustomPdf(
+  year: number,
+  transactions: CashTransaction[],
+  mode: KasseCustomPdfMode,
+  publicConfig: PublicConfig,
+  privateConfig: PrivateConfig | null,
+): Promise<void> {
+  const yearTxs = transactions.filter((tx) => tx.year === year);
+  const filtered =
+    mode === 'tea_house'
+      ? yearTxs.filter((tx) => isTeaHouseCategory(tx.category))
+      : mode === 'donations'
+      ? yearTxs.filter((tx) => tx.type === 'income' && tx.category === 'donation')
+      : yearTxs;
+
+  const sorted = [...filtered].sort((a, b) => a.date.localeCompare(b.date));
+  const totalIn = sorted.filter((t) => t.type === 'income').reduce((s, x) => s + x.amount, 0);
+  const totalOut = sorted.filter((t) => t.type === 'expense').reduce((s, x) => s + x.amount, 0);
+
+  const meta: Record<KasseCustomPdfMode, { title: string; file: string }> = {
+    tea_house: { title: `Teehaus / Cay Ocagi Liste · ${year}`, file: 'Cay-Ocagi' },
+    donations: { title: `Spendenliste (Bagislar) · ${year}`, file: 'Bagislar' },
+    balance: { title: `Gesamtbilanz (Genel Bilanco) · ${year}`, file: 'Genel-Bilanco' },
+  };
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const yStart = await addPdfLetterhead(
+    doc,
+    publicConfig,
+    privateConfig,
+    meta[mode].title,
+    `Einnahmen: ${formatCurrencyPlain(totalIn).replace('€', 'EUR')} · Ausgaben: ${formatCurrencyPlain(totalOut).replace('€', 'EUR')} · Saldo: ${formatCurrencyPlain(totalIn - totalOut).replace('€', 'EUR')}`,
+  );
+
+  autoTable(doc, {
+    startY: yStart,
+    margin: { left: 12, right: 12 },
+    theme: 'striped',
+    styles: { fontSize: 8.2, cellPadding: 2.2 },
+    headStyles: { fillColor: [20, 24, 31], textColor: [255, 255, 255] },
+    head: [['Datum', 'Art', 'Kategorie', 'Name / Notiz', 'Zahlung', 'Betrag']],
+    body:
+      sorted.length > 0
+        ? sorted.map((t) => [
+            formatDateDisplay(t.date, 'de'),
+            t.type === 'income' ? 'Ein' : 'Aus',
+            pdfSafe(DE_CATEGORY_LABELS[t.category] || t.category),
+            pdfSafe([t.personName, t.description, t.notes].filter(Boolean).join(' · ').slice(0, 56)),
+            t.paymentMethod === 'bank' ? 'Bank' : 'Bar',
+            pdfSafe(`${t.type === 'expense' ? '-' : ''}${formatCurrencyPlain(t.amount).replace('€', 'EUR')}`),
+          ])
+        : [['-', '-', 'Keine Buchungen', '-', '-', '-']],
+    foot: [
+      [
+        'Summe',
+        '',
+        '',
+        `Ein: ${pdfSafe(formatCurrencyPlain(totalIn).replace('€', 'EUR'))} / Aus: ${pdfSafe(formatCurrencyPlain(totalOut).replace('€', 'EUR'))}`,
+        'Saldo:',
+        pdfSafe(formatCurrencyPlain(totalIn - totalOut).replace('€', 'EUR')),
+      ],
+    ],
+    footStyles: { fillColor: [241, 243, 246], textColor: [20, 24, 31], fontStyle: 'bold' },
+  });
+
+  doc.save(`Ditib-Burscheid-${meta[mode].file}-${year}.pdf`);
 }

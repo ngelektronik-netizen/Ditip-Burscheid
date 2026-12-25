@@ -617,9 +617,9 @@ export function ReportsPage({
                 {formatDateDisplay(issueDate, 'de')}
               </div>
 
-              <div className="flex flex-col sm:flex-row items-center sm:items-end justify-between gap-8">
-                <div className="text-center w-64">
-                  <div className="h-16 flex items-end justify-center pb-1">
+              <div className="flex flex-col sm:flex-row items-center sm:items-end justify-start gap-8">
+                <div className="relative text-center w-64">
+                  <div className="h-16 flex items-end justify-center pb-1 relative z-10">
                     {signatureDataUrl ? (
                       <img
                         src={signatureDataUrl}
@@ -628,7 +628,7 @@ export function ReportsPage({
                       />
                     ) : null}
                   </div>
-                  <div className="border-t-[1.5px] border-[#14181F] pt-1.5">
+                  <div className="border-t-[1.5px] border-[#14181F] pt-1.5 relative z-10">
                     <div className="text-base font-bold text-[#14181F]">
                       {chairmanName || 'Nihat Gökler'}
                     </div>
@@ -636,15 +636,17 @@ export function ReportsPage({
                       {chairmanTitle || '(1. Vorsitzender)'}
                     </div>
                   </div>
+                  {includeStamp && (
+                    <img
+                      src="/assets/ditib-burscheid-stamp.png"
+                      alt="DITIB Burscheid Stamp"
+                      className="pointer-events-none select-none h-32 w-32 sm:h-36 sm:w-36 object-contain absolute -top-6 left-1/2 -translate-x-1/2 z-20 opacity-85"
+                      style={{
+                        filter: 'sepia(1) saturate(8) hue-rotate(-52deg) brightness(0.86) contrast(1.15)',
+                      }}
+                    />
+                  )}
                 </div>
-
-                {includeStamp && (
-                  <img
-                    src="/assets/ditib-burscheid-stamp.png"
-                    alt="DITIB Burscheid Stamp"
-                    className="h-32 w-32 sm:h-36 sm:w-36 object-contain select-none"
-                  />
-                )}
               </div>
 
               <p className="text-[11px] text-center text-[#6B7280] pt-6 border-t border-[#E5E7EB]">

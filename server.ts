@@ -42,6 +42,100 @@ async function startServer() {
     });
   });
 
+  app.get('/api/hutbe', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      return res.status(400).json({ ok: false, message: 'Missing url parameter.' });
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ ok: false, message: 'Invalid URL format.' });
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return res.status(400).json({ ok: false, message: 'Only http/https URLs are allowed.' });
+    }
+    // Block loopback / private metadata hosts
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host.endsWith('.internal')
+    ) {
+      return res.status(400).json({ ok: false, message: 'Disallowed host.' });
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 9000);
+      const resp = await fetch(parsed.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; DitibBurscheid/1.0)',
+          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+        },
+      });
+      clearTimeout(timeout);
+      if (!resp.ok) {
+        return res.status(502).json({ ok: false, message: `Remote site returned HTTP ${resp.status}.` });
+      }
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('pdf')) {
+        return res.json({
+          ok: true,
+          url: parsed.toString(),
+          isPdf: true,
+          title: decodeURIComponent(parsed.pathname.split('/').pop() || 'Cuma Hutbesi'),
+          text: '',
+        });
+      }
+      const html = await resp.text();
+      const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+      const rawTitle = (titleMatch?.[1] || '').replace(/\s+/g, ' ').trim();
+      const cleanText = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+        .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+        .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+        .replace(/<(br|p|div|li|h[1-6])[^>]*>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/&uuml;/gi, 'ü')
+        .replace(/&ouml;/gi, 'ö')
+        .replace(/&auml;/gi, 'ä')
+        .replace(/&szlig;/gi, 'ß')
+        .replace(/&Uuml;/gi, 'Ü')
+        .replace(/&Ouml;/gi, 'Ö')
+        .replace(/&Auml;/gi, 'Ä')
+        .replace(/\r/g, '')
+        .split('\n')
+        .map((l) => l.replace(/\s+/g, ' ').trim())
+        .filter((l) => l.length >= 20)
+        .slice(0, 60)
+        .join('\n\n');
+
+      return res.json({
+        ok: true,
+        url: parsed.toString(),
+        isPdf: false,
+        title: rawTitle.slice(0, 180) || 'Cuma Hutbesi / Freitagspredigt',
+        text: cleanText.slice(0, 8000),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Fetch error';
+      return res.status(502).json({ ok: false, message: `Could not fetch URL: ${msg}` });
+    }
+  });
+
   app.post('/api/github-sync', async (req, res) => {
     const cfg = getGitHubConfig();
     if (!cfg.configured) {
