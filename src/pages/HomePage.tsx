@@ -23,6 +23,7 @@ import {
 import { CommunityCalendar } from '../components/CommunityCalendar';
 import { QiblaCompass } from '../components/QiblaCompass';
 import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
+import mosqueLogo3d from '../assets/images/mosque_logo_3d_transparent.png';
 import type { Translations } from '../i18n';
 import { compressImageFileToDataUrl, formatDateDisplay } from '../lib/format';
 import { getDaysRemaining, type ReligiousDayItem } from '../lib/islamic';
@@ -107,6 +108,8 @@ interface HomePageProps {
   subTabTrigger?: number;
   subTabColors?: Record<string, string>;
   onChangeSubTabColor?: (key: string, color: string | null) => void;
+  canUndoSubTabColor?: boolean;
+  onUndoSubTabColor?: () => void;
   canEditColors?: boolean;
 }
 
@@ -182,6 +185,8 @@ export function HomePage({
   subTabTrigger,
   subTabColors = {},
   onChangeSubTabColor,
+  canUndoSubTabColor = false,
+  onUndoSubTabColor,
   canEditColors = false,
 }: HomePageProps) {
   const [subTab, setSubTab] = useState<HomeSubTab>(initialSubTab || 'board');
@@ -416,9 +421,9 @@ export function HomePage({
               {/* Mobile-only right logo */}
               <div className="md:hidden relative group shrink-0">
                 <img
-                  src={heroMedia?.rightLogoDataUrl || '/assets/ditib-mosque-red.png'}
+                  src={heroMedia?.rightLogoDataUrl || mosqueLogo3d}
                   alt=""
-                  className="h-12 sm:h-16 w-auto max-w-[110px] object-contain select-none"
+                  className="h-12 sm:h-16 w-auto max-w-[120px] object-contain select-none"
                   referrerPolicy="no-referrer"
                 />
                 {canEdit && onChangeHeroMedia && (
@@ -479,12 +484,12 @@ export function HomePage({
               )}
             </div>
 
-            {/* Desktop right logo (default red mosque, replaceable via upload) */}
+            {/* Desktop right logo (default 3D navy mosque, replaceable via upload) */}
             <div className="hidden md:flex items-center justify-end relative group shrink-0">
               <img
-                src={heroMedia?.rightLogoDataUrl || '/assets/ditib-mosque-red.png'}
+                src={heroMedia?.rightLogoDataUrl || mosqueLogo3d}
                 alt=""
-                className="h-16 lg:h-20 w-auto max-w-[155px] object-contain select-none"
+                className="h-16 lg:h-[86px] w-auto max-w-[165px] object-contain select-none"
                 referrerPolicy="no-referrer"
               />
               {canEdit && onChangeHeroMedia && (
@@ -876,6 +881,8 @@ export function HomePage({
                 label={SUB_TAB_META[subTab].label[lang]}
                 value={activeColor}
                 onChange={(hex) => onChangeSubTabColor(`home:${subTab}`, hex)}
+                canUndo={canUndoSubTabColor}
+                onUndo={onUndoSubTabColor}
               />
             </div>
           )}

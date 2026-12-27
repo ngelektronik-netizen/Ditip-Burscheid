@@ -21,6 +21,7 @@ import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPal
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
 import {
+  calculateAge,
   compressImageFileToDataUrl,
   countPaidMonths,
   formatCurrency,
@@ -68,13 +69,20 @@ interface MembersPageProps {
     data: Omit<Member, 'id' | 'sortKey' | 'createdBy' | 'createdAt' | 'updatedAt'>,
     photoDataUrl: string | null | undefined,
     editId?: string,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onBulkImportMembers: (rows: ImportedMemberDraft[]) => Promise<void>;
   onAssignMissingMemberIds: () => Promise<void>;
   onDeleteMember: (id: string) => Promise<void>;
   onToggleMonth: (member: Member, year: number, month: MonthKey) => Promise<void>;
+  onSaveMemberMonths?: (
+    member: Member,
+    year: number,
+    months: Partial<Record<MonthKey, boolean>>,
+  ) => Promise<void>;
   onTogglePaymentMethod: (member: Member, method: PaymentMethod) => Promise<void>;
   onJumpToTaxPdf: (memberId: string) => void;
+  canDeleteMembers?: boolean;
+  canEditDues?: boolean;
   // Sub-tab integration for Profilim
   canViewList?: boolean;
   initialSubTab?: 'list' | 'profile';
@@ -89,7 +97,11 @@ interface MembersPageProps {
   privateConfig?: PrivateConfig | null;
   subTabColors?: Record<string, string>;
   onChangeSubTabColor?: (key: string, color: string | null) => void;
+  canUndoSubTabColor?: boolean;
+  onUndoSubTabColor?: () => void;
   canEditColors?: boolean;
+  isMemberReadOnly?: boolean;
+  canManageSignature?: boolean;
 }
 
 const JOIN_YEARS = Array.from({ length: 57 }, (_, i) => 2030 - i); // 2030..1974
@@ -110,8 +122,11 @@ export function MembersPage({
   onAssignMissingMemberIds,
   onDeleteMember,
   onToggleMonth,
+  onSaveMemberMonths,
   onTogglePaymentMethod,
   onJumpToTaxPdf,
+  canDeleteMembers = true,
+  canEditDues = true,
   canViewList = true,
   initialSubTab,
   profileSubTabTrigger,
@@ -125,7 +140,11 @@ export function MembersPage({
   privateConfig = null,
   subTabColors = {},
   onChangeSubTabColor,
+  canUndoSubTabColor = false,
+  onUndoSubTabColor,
   canEditColors = false,
+  isMemberReadOnly = false,
+  canManageSignature = false,
 }: MembersPageProps) {
   const [subTab, setSubTab] = useState<'list' | 'profile'>(
     !canViewList ? 'profile' : initialSubTab || 'list',
@@ -161,6 +180,10 @@ export function MembersPage({
 
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
+  const [categoryFilter, setCategoryFilter] = useState<
+    'all' | 'male' | 'female' | 'child' | 'paid' | 'open'
+  >('all');
+  const [sortBy, setSortBy] = useState<'name' | 'nachname'>('name');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -184,7 +207,17 @@ export function MembersPage({
   const [photoDraft, setPhotoDraft] = useState<string | null | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [idError, setIdError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [assigningIds, setAssigningIds] = useState(false);
+
+  // Draft state for Member Profile payment method & monthly dues (committed by OK, discarded by Abbrechen)
+  const [draftPayMethod, setDraftPayMethod] = useState<PaymentMethod>('cash');
+  const [draftMonths, setDraftMonths] = useState<Partial<Record<MonthKey, boolean>>>({});
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // In-app delete confirmation (avoids iframe-blocked window.confirm)
+  const [deleteTarget, setDeleteTarget] = useState<Member | null>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
 
   const topFeeOptions = useMemo(() => getTopMonthlyFees(members, 8), [members]);
 
@@ -196,21 +229,58 @@ export function MembersPage({
   const sortedMembers = useMemo(() => {
     const q = search.trim().toLocaleLowerCase('tr');
     return [...members]
-      .filter((m) => (methodFilter === 'all' ? true : m.paymentMethod === methodFilter))
-      .filter(
-        (m) =>
-          !q ||
-          m.fullName.toLocaleLowerCase('tr').includes(q) ||
-          (m.phone || '').toLowerCase().includes(q) ||
-          (m.memberNo || '').toLowerCase().includes(q),
+      .filter((m) =>
+        isMemberReadOnly || methodFilter === 'all' ? true : m.paymentMethod === methodFilter,
       )
-      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'tr', { sensitivity: 'base' }));
-  }, [members, search, methodFilter]);
+      .filter((m) => {
+        if (isMemberReadOnly || categoryFilter === 'all') return true;
+        const g = inferMemberGenderFromNo(m.memberNo);
+        const age = calculateAge(m.birthDate);
+        const paidCnt = countPaidMonths(yearPayments[m.id]);
+        if (categoryFilter === 'male') return g === 'E';
+        if (categoryFilter === 'female') return g === 'K';
+        if (categoryFilter === 'child') return g === 'C' || (age !== null && age < 18);
+        if (categoryFilter === 'paid') return paidCnt > 0;
+        if (categoryFilter === 'open') return paidCnt < 12;
+        return true;
+      })
+      .filter((m) => {
+        if (!q) return true;
+        if (m.fullName.toLocaleLowerCase('tr').includes(q)) return true;
+        if (isMemberReadOnly) return false;
+        return (
+          (m.phone || '').toLowerCase().includes(q) ||
+          (m.memberNo || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (sortBy === 'nachname' && !isMemberReadOnly) {
+          const sa = splitFullName(a.fullName);
+          const sb = splitFullName(b.fullName);
+          const cmp = (sa.lastName || sa.firstName).localeCompare(
+            sb.lastName || sb.firstName,
+            'tr',
+            { sensitivity: 'base' },
+          );
+          if (cmp !== 0) return cmp;
+          return sa.firstName.localeCompare(sb.firstName, 'tr', { sensitivity: 'base' });
+        }
+        return a.fullName.localeCompare(b.fullName, 'tr', { sensitivity: 'base' });
+      });
+  }, [members, search, methodFilter, categoryFilter, sortBy, isMemberReadOnly, yearPayments]);
 
   const selectedMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) || null,
     [members, selectedMemberId],
   );
+
+  // Initialize profile draft whenever a member modal opens or fiscal year switches
+  useEffect(() => {
+    if (!selectedMember) return;
+    setDraftPayMethod(selectedMember.paymentMethod);
+    setDraftMonths({ ...(yearPayments[selectedMember.id]?.months || {}) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMemberId, year]);
 
   const stats = useMemo(() => {
     let expected = 0;
@@ -242,6 +312,19 @@ export function MembersPage({
     );
   }, [selectedMember, transactions, year]);
 
+  const ownDonations = useMemo(() => {
+    if (!ownMember) return [];
+    const nameKey = ownMember.fullName.trim().toLowerCase();
+    return transactions.filter(
+      (tx) =>
+        tx.type === 'income' &&
+        tx.category === 'donation' &&
+        tx.year === year &&
+        (tx.memberId === ownMember.id ||
+          (tx.personName || '').trim().toLowerCase() === nameKey),
+    );
+  }, [ownMember, transactions, year]);
+
   const openNewForm = () => {
     setEditingMember(null);
     setFirstName('');
@@ -259,6 +342,7 @@ export function MembersPage({
     setBiography('');
     setPhotoDraft(null);
     setIdError(null);
+    setFormError(null);
     setFormOpen(true);
   };
 
@@ -281,6 +365,7 @@ export function MembersPage({
     setBiography(m.biography || '');
     setPhotoDraft(memberPhotos[m.id] || null);
     setIdError(null);
+    setFormError(null);
     setFormOpen(true);
   };
 
@@ -304,8 +389,41 @@ export function MembersPage({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitMemberForm = async () => {
+    if (submitting) return;
+    setFormError(null);
+    setIdError(null);
+
+    if (!firstName.trim()) {
+      setFormError(
+        lang === 'de'
+          ? 'Bitte geben Sie den Vornamen ein.'
+          : lang === 'ar'
+          ? 'يرجى إدخال الاسم الأول.'
+          : 'Lütfen üyenin Adını girin.',
+      );
+      return;
+    }
+    if (!lastName.trim()) {
+      setFormError(
+        lang === 'de'
+          ? 'Bitte geben Sie den Nachnamen ein.'
+          : lang === 'ar'
+          ? 'يرجى إدخال اسم العائلة.'
+          : 'Lütfen üyenin Soyadını girin.',
+      );
+      return;
+    }
+    const trimmedEmail = email.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setFormError(
+        lang === 'de'
+          ? 'Bitte geben Sie eine gültige E-Mail-Adresse ein.'
+          : 'Lütfen geçerli bir e-posta adresi girin.',
+      );
+      return;
+    }
+
     const combinedName = joinFullName(firstName, lastName);
     if (!combinedName) return;
     const normalizedNo = memberNo.trim().toUpperCase();
@@ -324,19 +442,28 @@ export function MembersPage({
         return;
       }
     }
-    setIdError(null);
-    const feeRaw = Number(monthlyFee.replace(',', '.'));
-    const feeNum = Number.isFinite(feeRaw) ? Math.max(10, feeRaw) : 10;
+
+    const feeRaw = Number(String(monthlyFee).replace(',', '.'));
+    if (monthlyFee.trim() !== '' && (!Number.isFinite(feeRaw) || feeRaw < 10)) {
+      setFormError(
+        lang === 'de'
+          ? 'Der monatliche Beitrag muss mindestens 10 € betragen.'
+          : 'Aylık aidat bedeli en az 10 € olmalıdır.',
+      );
+      return;
+    }
+    const feeNum = Number.isFinite(feeRaw) ? Math.max(10, Math.min(10000, feeRaw)) : 10;
+
     setSubmitting(true);
     try {
-      await onSaveMember(
+      const ok = await onSaveMember(
         {
           memberNo: normalizedNo,
           fullName: combinedName,
           phone: phone.trim(),
           address: address.trim(),
           birthDate: birthDate.trim(),
-          email: email.trim(),
+          email: trimmedEmail,
           joinDate: joinDate.trim(),
           status,
           monthlyFee: feeNum,
@@ -347,10 +474,30 @@ export function MembersPage({
         photoDraft,
         editingMember?.id,
       );
+      if (ok === false) {
+        setFormError(
+          lang === 'de'
+            ? 'Mitglied konnte nicht gespeichert werden. Bitte prüfen Sie Ihre Berechtigung.'
+            : 'Üye kaydedilemedi. Lütfen yönetici girişinizi ve bilgilerinizi kontrol edin.',
+        );
+        return;
+      }
       setFormOpen(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFormError(
+        lang === 'de'
+          ? `Speicherfehler: ${msg.slice(0, 140)}`
+          : `Kayıt hatası: ${msg.slice(0, 140)}`,
+      );
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitMemberForm();
   };
 
   const statusLabel = (s: MemberStatus) => {
@@ -362,8 +509,65 @@ export function MembersPage({
     }
   };
 
-  const selectedPaidCount = selectedMember ? countPaidMonths(yearPayments[selectedMember.id]) : 0;
+  const selectedPaidCount = selectedMember
+    ? MONTH_KEYS.filter((mk) => Boolean(draftMonths[mk])).length
+    : 0;
   const selectedYearTotal = selectedMember ? selectedPaidCount * (selectedMember.monthlyFee || 0) : 0;
+
+  const hasProfileDraftChanges = useMemo(() => {
+    if (!selectedMember) return false;
+    if (draftPayMethod !== selectedMember.paymentMethod) return true;
+    const savedMonths = yearPayments[selectedMember.id]?.months || {};
+    return MONTH_KEYS.some((mk) => Boolean(draftMonths[mk]) !== Boolean(savedMonths[mk]));
+  }, [selectedMember, draftPayMethod, draftMonths, yearPayments]);
+
+  const handleCloseProfileModal = () => {
+    setSelectedMemberId(null);
+  };
+
+  const handleSaveProfileDues = async () => {
+    if (!selectedMember || savingProfile) return;
+    if (!canEditDues) {
+      setSelectedMemberId(null);
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      if (draftPayMethod !== selectedMember.paymentMethod) {
+        await onTogglePaymentMethod(selectedMember, draftPayMethod);
+      }
+      const savedMonths = yearPayments[selectedMember.id]?.months || {};
+      const changedKeys = MONTH_KEYS.filter(
+        (mk) => Boolean(draftMonths[mk]) !== Boolean(savedMonths[mk]),
+      );
+      if (changedKeys.length > 0) {
+        if (onSaveMemberMonths) {
+          await onSaveMemberMonths(selectedMember, year, draftMonths);
+        } else {
+          for (const mk of changedKeys) {
+            await onToggleMonth(selectedMember, year, mk);
+          }
+        }
+      }
+      setSelectedMemberId(null);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deletingMember) return;
+    setDeletingMember(true);
+    try {
+      const id = deleteTarget.id;
+      await onDeleteMember(id);
+      if (selectedMemberId === id) setSelectedMemberId(null);
+      if (editingMember?.id === id) setFormOpen(false);
+      setDeleteTarget(null);
+    } finally {
+      setDeletingMember(false);
+    }
+  };
 
   const listColor = subTabColors['members:list'];
   const profileColor = subTabColors['members:profile'];
@@ -444,6 +648,8 @@ export function MembersPage({
             }
             value={activeColor}
             onChange={(hex) => onChangeSubTabColor(`members:${subTab}`, hex)}
+            canUndo={canUndoSubTabColor}
+            onUndo={onUndoSubTabColor}
           />
         )}
       </div>
@@ -452,17 +658,22 @@ export function MembersPage({
         <MemberProfilePage
           lang={lang}
           year={year}
+          years={years}
+          onChangeYear={onChangeYear}
           user={user}
           member={ownMember}
           photoDataUrl={ownPhotoUrl}
           yearPayment={ownMember ? yearPayments[ownMember.id] : undefined}
+          donations={ownDonations}
+          currentUserKey={user?.uid || user?.email || null}
+          canManageSignature={canManageSignature}
           onUpdateOwnPhoto={onUpdateOwnPhoto || (async () => {})}
           onOpenLogin={onOpenLogin || (() => {})}
         />
       ) : (
       <>
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-[#E2E5E9]">
+      <div className="space-y-3 pb-4 border-b border-[#E2E5E9]">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#14181F]">
             {t.membersTitle}
@@ -472,8 +683,9 @@ export function MembersPage({
           </p>
         </div>
 
-        {/* Exact requested order: Sene (+), +Üye Ekle, ID-Düzenle, Excel Yükle, Drucken */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {/* Actions + Dropdown Filters + Search (between ID-Düzenle and Excel Import) */}
+        {!isMemberReadOnly && (
+        <div className="flex flex-wrap items-center gap-2">
           <YearSelector
             lang={lang}
             year={year}
@@ -485,7 +697,7 @@ export function MembersPage({
           <button
             type="button"
             onClick={openNewForm}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             {t.addMemberBtn}
@@ -502,12 +714,64 @@ export function MembersPage({
                   setAssigningIds(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B2D59] bg-white border border-[#0B2D59]/35 hover:bg-[#EFF6FF] rounded-xl transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0B2D59] bg-white border border-[#0B2D59]/35 hover:bg-[#EFF6FF] rounded-xl transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               <Hash className="w-3.5 h-3.5" />
               {missingIdCount > 0 ? `ID-Düzenle (${missingIdCount})` : 'ID-Düzenle'}
             </button>
           )}
+
+          {/* Dropdowns & Search placed right before Excel Import */}
+          <select
+            aria-label={t.paymentMethodLabel}
+            value={methodFilter}
+            onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
+            className="px-3 py-2 text-xs font-semibold bg-white border border-[#E2E5E9] hover:border-[#14181F] rounded-xl text-[#14181F] cursor-pointer"
+          >
+            <option value="all">{t.allLabel}</option>
+            <option value="cash">{t.payCash}</option>
+            <option value="bank">{t.payBank}</option>
+          </select>
+
+          <select
+            aria-label="Sortierung"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'name' | 'nachname')}
+            className="px-3 py-2 text-xs font-semibold bg-white border border-[#E2E5E9] hover:border-[#14181F] rounded-xl text-[#14181F] cursor-pointer"
+          >
+            <option value="name">Name (A–Z)</option>
+            <option value="nachname">Nachname (A–Z)</option>
+          </select>
+
+          <select
+            aria-label="Filter"
+            value={categoryFilter}
+            onChange={(e) =>
+              setCategoryFilter(
+                e.target.value as 'all' | 'male' | 'female' | 'child' | 'paid' | 'open',
+              )
+            }
+            className="px-3 py-2 text-xs font-semibold bg-white border border-[#E2E5E9] hover:border-[#14181F] rounded-xl text-[#14181F] cursor-pointer"
+          >
+            <option value="all">{t.allLabel}</option>
+            <option value="male">{lang === 'de' ? 'Männer (E)' : 'Erkek Üyeler (E)'}</option>
+            <option value="female">{lang === 'de' ? 'Frauen (K)' : 'Kadın Üyeler (K)'}</option>
+            <option value="child">{lang === 'de' ? 'Kinder (C)' : 'Çocuk Üyeler (C)'}</option>
+            <option value="paid">Bezahlte Beitrag</option>
+            <option value="open">Offene Beitrag</option>
+          </select>
+
+          <div className="relative min-w-[180px] flex-1 sm:flex-none sm:w-56">
+            <Search className="w-3.5 h-3.5 text-[#525B68] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t.searchMembersPlaceholder}
+              className="w-full ps-8 pe-3 py-2 text-xs bg-white border border-[#E2E5E9] rounded-xl text-[#14181F]"
+            />
+          </div>
+
           <button
             type="button"
             onClick={() => setImportOpen(true)}
@@ -551,9 +815,11 @@ export function MembersPage({
             )}
           </div>
         </div>
+        )}
       </div>
 
-      {/* KPI Strip */}
+      {/* KPI Strip (hidden for read-only members) */}
+      {!isMemberReadOnly && (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#E2E5E9] border border-[#E2E5E9]">
         <div className="bg-white p-3 sm:p-4 min-w-0">
           <p className="text-xs text-[#525B68] truncate">{t.totalMembersCount}</p>
@@ -588,50 +854,64 @@ export function MembersPage({
           </p>
         </div>
       </div>
+      )}
 
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#F1F3F6] border border-[#E2E5E9] w-fit">
-          {(['all', 'cash', 'bank'] as const).map((mf) => (
-            <button
-              key={mf}
-              type="button"
-              onClick={() => setMethodFilter(mf)}
-              className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
-                methodFilter === mf ? 'bg-white text-[#14181F] shadow-xs' : 'text-[#525B68] hover:text-[#14181F]'
-              }`}
-            >
-              {mf === 'all' ? t.allLabel : mf === 'cash' ? t.payCash : t.payBank}
-            </button>
-          ))}
+      {/* Read-only member privacy bar OR compact result count */}
+      {isMemberReadOnly ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-[#525B68]">
+            {lang === 'de'
+              ? 'Aus Datenschutzgründen werden nur Vor- und Nachname angezeigt.'
+              : 'Gizlilik nedeniyle diğer üyelerin yalnızca adı ve soyadı görüntülenir.'}
+          </div>
+          <div className="relative w-full sm:w-80">
+            <Search className="w-4 h-4 text-[#525B68] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={lang === 'de' ? 'Name suchen...' : 'İsim ara...'}
+              className="w-full ps-9 pe-3 py-2 text-sm bg-white border border-[#E2E5E9] rounded-xl text-[#14181F]"
+            />
+          </div>
         </div>
-
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-[#525B68] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t.searchMembersPlaceholder}
-            className="w-full ps-9 pe-3 py-2 text-sm bg-white border border-[#E2E5E9] text-[#14181F]"
-          />
+      ) : (
+        <div className="flex items-center justify-end text-xs font-mono text-[#525B68] tabular-nums -mt-3">
+          {sortedMembers.length} / {members.length}
         </div>
-      </div>
+      )}
 
       {/* Alphabetical Member List */}
-      <div className="w-full min-w-0 bg-white border border-[#E2E5E9] overflow-x-auto">
+      <div className="w-full min-w-0 bg-white border border-[#E2E5E9] rounded-2xl overflow-x-auto">
         {sortedMembers.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm text-[#525B68]">{t.emptyMembers}</p>
-            <button
-              type="button"
-              onClick={openNewForm}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {t.addMemberBtn}
-            </button>
+            {!isMemberReadOnly && (
+              <button
+                type="button"
+                onClick={openNewForm}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] rounded-xl cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {t.addMemberBtn}
+              </button>
+            )}
           </div>
+        ) : isMemberReadOnly ? (
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="bg-[#F8F9FA] border-b border-[#E2E5E9] text-xs font-semibold text-[#525B68]">
+                <th className="py-3 px-4 text-start">{lang === 'de' ? 'Vorname & Nachname' : 'Adı Soyadı'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E5E9]">
+              {sortedMembers.map((m) => (
+                <tr key={m.id}>
+                  <td className="py-3 px-4 font-semibold text-[#14181F]">{m.fullName}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         ) : (
           <table className="w-full text-sm border-collapse min-w-[760px]">
             <thead>
@@ -721,19 +1001,16 @@ export function MembersPage({
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(t.confirmDelete)) {
-                              onDeleteMember(m.id);
-                              if (selectedMemberId === m.id) setSelectedMemberId(null);
-                            }
-                          }}
-                          title={t.deleteBtn}
-                          className="p-1.5 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {canDeleteMembers && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(m)}
+                            title={t.deleteBtn}
+                            className="p-1.5 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -746,15 +1023,15 @@ export function MembersPage({
 
       {/* Member Profile & Biography Modal (opened by clicking member name) */}
       {selectedMember && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E5E9] w-full max-w-3xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E5E9]">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-b border-[#E2E5E9] shrink-0 bg-white">
               <h2 className="text-base font-semibold text-[#14181F]">{t.memberProfileTitle}</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onJumpToTaxPdf(selectedMember.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] rounded-lg cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   {t.generateMemberPdfBtn}
@@ -762,14 +1039,24 @@ export function MembersPage({
                 <button
                   type="button"
                   onClick={() => openEditForm(selectedMember)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#14181F] border border-[#E2E5E9] hover:bg-[#F1F3F6] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#14181F] border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-lg cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   {t.editMemberBtn}
                 </button>
+                {canDeleteMembers && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(selectedMember)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#E3010B] border border-[#E3010B]/40 hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {lang === 'de' ? 'Löschen' : t.deleteBtn}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setSelectedMemberId(null)}
+                  onClick={handleCloseProfileModal}
                   className="p-1 text-[#525B68] hover:text-[#14181F] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -777,7 +1064,7 @@ export function MembersPage({
               </div>
             </div>
 
-            <div className="p-6 space-y-6">
+            <div className="p-6 space-y-6 flex-1 overflow-y-auto">
               {/* Top left portrait + details */}
               <div className="flex flex-col sm:flex-row gap-6 items-start">
                 <div className="shrink-0">
@@ -847,12 +1134,13 @@ export function MembersPage({
 
                 <div className="flex flex-col sm:items-center gap-1.5">
                   <span className="text-xs text-[#525B68]">{t.paymentMethodLabel}</span>
-                  <div className="inline-flex border border-[#E2E5E9] bg-[#F1F3F6] p-0.5">
+                  <div className="inline-flex border border-[#E2E5E9] bg-[#F1F3F6] p-0.5 rounded-xl">
                     <button
                       type="button"
-                      onClick={() => onTogglePaymentMethod(selectedMember, 'cash')}
-                      className={`px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
-                        selectedMember.paymentMethod === 'cash'
+                      disabled={!canEditDues}
+                      onClick={() => setDraftPayMethod('cash')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition-colors disabled:opacity-60 ${
+                        draftPayMethod === 'cash'
                           ? 'bg-white text-[#14181F] shadow-xs'
                           : 'text-[#525B68]'
                       }`}
@@ -861,9 +1149,10 @@ export function MembersPage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onTogglePaymentMethod(selectedMember, 'bank')}
-                      className={`px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
-                        selectedMember.paymentMethod === 'bank'
+                      disabled={!canEditDues}
+                      onClick={() => setDraftPayMethod('bank')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition-colors disabled:opacity-60 ${
+                        draftPayMethod === 'bank'
                           ? 'bg-white text-[#14181F] shadow-xs'
                           : 'text-[#525B68]'
                       }`}
@@ -886,22 +1175,35 @@ export function MembersPage({
               {/* Jan - Dez Ja / Nein Matrix */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold text-[#14181F]">
-                    {t.janDecMatrixTitle} · {year}
-                  </h4>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-semibold text-[#14181F]">
+                      {t.janDecMatrixTitle} · {year}
+                    </h4>
+                    {hasProfileDraftChanges && (
+                      <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/40 rounded">
+                        {lang === 'de' ? 'Ungespeichert' : 'Kaydedilmedi'}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs font-mono text-[#525B68] tabular-nums">
                     {selectedPaidCount} / 12
                   </span>
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
                   {MONTH_KEYS.map((mk) => {
-                    const paid = Boolean(yearPayments[selectedMember.id]?.months?.[mk]);
+                    const paid = Boolean(draftMonths[mk]);
                     return (
                       <button
                         key={mk}
                         type="button"
-                        onClick={() => onToggleMonth(selectedMember, year, mk)}
-                        className={`p-3 border text-center transition-colors cursor-pointer ${
+                        disabled={!canEditDues}
+                        onClick={() =>
+                          setDraftMonths((prev) => ({
+                            ...prev,
+                            [mk]: !prev[mk],
+                          }))
+                        }
+                        className={`p-3 border rounded-xl text-center transition-colors cursor-pointer disabled:opacity-70 ${
                           paid
                             ? 'bg-[#F0FDF4] border-[#15803D]/50 text-[#15803D]'
                             : 'bg-white border-[#E2E5E9] text-[#525B68] hover:border-[#E3010B]/50'
@@ -952,6 +1254,26 @@ export function MembersPage({
                 )}
               </div>
             </div>
+
+            {/* Sticky Footer: Abbrechen (left) & OK (right) */}
+            <div className="shrink-0 flex items-center justify-between gap-2 px-6 py-3.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
+              <button
+                type="button"
+                onClick={handleCloseProfileModal}
+                disabled={savingProfile}
+                className="px-4 py-2 text-sm font-medium text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] disabled:opacity-60 cursor-pointer"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveProfileDues}
+                disabled={savingProfile}
+                className="px-6 py-2 text-sm font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl disabled:opacity-60 cursor-pointer"
+              >
+                {savingProfile ? t.savingBtn : 'OK'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -975,12 +1297,13 @@ export function MembersPage({
 
             <form
               id="member-edit-form"
+              noValidate
               onSubmit={handleSubmit}
               className="p-6 space-y-5 flex-1 overflow-y-auto"
             >
-              {idError && (
+              {(idError || formError) && (
                 <div className="rounded-xl bg-[#FEF2F2] border border-[#E3010B]/40 px-4 py-2.5 text-xs font-medium text-[#B80009]">
-                  {idError}
+                  {idError || formError}
                 </div>
               )}
               {/* Top-left Profile Photo + core identity */}
@@ -1092,28 +1415,39 @@ export function MembersPage({
                   <span className="block text-xs font-medium text-[#525B68] mb-1">
                     {lang === 'de' ? 'Geschlecht (ID)' : lang === 'ar' ? 'الجنس (الرقم)' : 'Cinsiyet (ID)'}
                   </span>
-                  <div className="grid grid-cols-2 border border-[#E2E5E9] rounded-xl bg-[#F1F3F6] p-0.5">
+                  <div className="grid grid-cols-3 border border-[#E2E5E9] rounded-xl bg-[#F1F3F6] p-0.5">
                     <button
                       type="button"
                       onClick={() => handleSelectGender('E')}
-                      className={`py-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                      className={`py-2 text-[11px] font-semibold rounded-lg cursor-pointer transition-colors ${
                         gender === 'E'
                           ? 'bg-[#0B2D59] text-white shadow-xs'
                           : 'text-[#525B68] hover:text-[#14181F]'
                       }`}
                     >
-                      {lang === 'de' ? 'Mann (E)' : lang === 'ar' ? 'رجل (E)' : 'Erkek (E)'}
+                      {lang === 'de' ? 'E' : lang === 'ar' ? 'E' : 'Erkek'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSelectGender('K')}
-                      className={`py-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                      className={`py-2 text-[11px] font-semibold rounded-lg cursor-pointer transition-colors ${
                         gender === 'K'
                           ? 'bg-[#E3010B] text-white shadow-xs'
                           : 'text-[#525B68] hover:text-[#14181F]'
                       }`}
                     >
-                      {lang === 'de' ? 'Frau (K)' : lang === 'ar' ? 'امرأة (K)' : 'Kadın (K)'}
+                      {lang === 'de' ? 'K' : lang === 'ar' ? 'K' : 'Kadın'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectGender('C')}
+                      className={`py-2 text-[11px] font-semibold rounded-lg cursor-pointer transition-colors ${
+                        gender === 'C'
+                          ? 'bg-[#15803D] text-white shadow-xs'
+                          : 'text-[#525B68] hover:text-[#14181F]'
+                      }`}
+                    >
+                      {lang === 'de' ? 'C' : lang === 'ar' ? 'C' : 'Çocuk'}
                     </button>
                   </div>
                 </div>
@@ -1204,7 +1538,7 @@ export function MembersPage({
                       type="number"
                       min="10"
                       max="10000"
-                      step="0.50"
+                      step="0.01"
                       value={monthlyFee}
                       onChange={(e) => setMonthlyFee(e.target.value)}
                       className="w-full px-2.5 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono tabular-nums"
@@ -1275,22 +1609,81 @@ export function MembersPage({
 
             </form>
 
-            {/* Always-visible Sticky Bottom-Right Footer with Speichern Button */}
-            <div className="shrink-0 flex justify-end gap-2 px-6 py-3.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
+            {/* Always-visible Sticky Footer with Löschen (left, when editing) + Abbrechen / Speichern (right) */}
+            <div className="shrink-0 flex items-center justify-between gap-2 px-6 py-3.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
+              <div>
+                {editingMember && canDeleteMembers && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(editingMember)}
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#E3010B] bg-white border border-[#E3010B]/40 hover:bg-[#FEF2F2] rounded-xl disabled:opacity-60 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>{lang === 'de' ? 'Löschen' : t.deleteBtn}</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormOpen(false)}
+                  className="px-4 py-2 text-sm font-medium text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
+                >
+                  {t.cancelBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={submitMemberForm}
+                  disabled={submitting}
+                  className="px-5 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
+                >
+                  {submitting ? t.savingBtn : t.saveBtn}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Delete Member Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E2E5E9]">
+              <h3 className="text-base font-semibold text-[#14181F]">
+                {lang === 'de' ? 'Mitglied löschen' : 'Üyeyi Sil'}
+              </h3>
+            </div>
+            <div className="p-6 text-sm text-[#374151] space-y-2">
+              <p>
+                {lang === 'de'
+                  ? `Möchten Sie das Mitglied "${deleteTarget.fullName}" wirklich unwiderruflich löschen?`
+                  : `"${deleteTarget.fullName}" adlı üyeyi kalıcı olarak silmek istediğinize emin misiniz?`}
+              </p>
+              <p className="text-xs text-[#525B68]">
+                {lang === 'de'
+                  ? 'Diese Aktion entfernt den Mitgliedseintrag und das zugehörige Profilfoto.'
+                  : 'Bu işlem üye kaydını ve profil fotoğrafını listeden kaldırır.'}
+              </p>
+            </div>
+            <div className="flex items-center justify-between gap-2 px-6 py-3.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
               <button
                 type="button"
-                onClick={() => setFormOpen(false)}
+                onClick={() => setDeleteTarget(null)}
+                disabled={deletingMember}
                 className="px-4 py-2 text-sm font-medium text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
               >
-                {t.cancelBtn}
+                Abbrechen
               </button>
               <button
-                type="submit"
-                form="member-edit-form"
-                disabled={submitting}
-                className="px-5 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={deletingMember}
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
               >
-                {submitting ? t.savingBtn : t.saveBtn}
+                <Trash2 className="w-4 h-4" />
+                <span>{deletingMember ? '...' : lang === 'de' ? 'Löschen' : 'Evet, Sil'}</span>
               </button>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Palette, RotateCcw } from 'lucide-react';
+import { Palette, RotateCcw, Undo2 } from 'lucide-react';
 import type { Language } from '../types';
 
 export const SUBTAB_PALETTE_SWATCHES = [
@@ -44,6 +44,8 @@ interface SubTabPaletteButtonProps {
   label: string;
   value?: string;
   onChange: (color: string | null) => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
   compact?: boolean;
 }
 
@@ -52,6 +54,8 @@ export function SubTabPaletteButton({
   label,
   value,
   onChange,
+  canUndo = false,
+  onUndo,
   compact = false,
 }: SubTabPaletteButtonProps) {
   const [open, setOpen] = useState(false);
@@ -68,6 +72,13 @@ export function SubTabPaletteButton({
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
+  const titleText =
+    lang === 'de'
+      ? `Farbe für "${label}" wählen`
+      : lang === 'ar'
+      ? `اختر لون "${label}"`
+      : `"${label}" kart rengini değiştir`;
+
   return (
     <div ref={wrapRef} className="relative inline-flex shrink-0">
       <button
@@ -76,49 +87,55 @@ export function SubTabPaletteButton({
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        title={
-          lang === 'de'
-            ? `Farbe für "${label}" wählen`
-            : lang === 'ar'
-            ? `اختر لون "${label}"`
-            : `"${label}" kart rengini değiştir`
-        }
-        className={`inline-flex items-center gap-1 rounded-lg border transition-colors cursor-pointer ${
+        title={titleText}
+        aria-label={titleText}
+        className={`relative inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
           compact
-            ? 'p-1.5 border-[#E2E5E9] bg-white hover:bg-[#F1F3F6] text-[#525B68]'
-            : 'px-2.5 py-1.5 text-xs font-semibold border-[#E2E5E9] bg-white hover:bg-[#F1F3F6] text-[#525B68]'
+            ? 'w-7 h-7 border-[#E2E5E9] bg-white hover:bg-[#F1F3F6] text-[#525B68]'
+            : 'w-8 h-8 border-[#E2E5E9] bg-white hover:bg-[#F1F3F6] text-[#14181F]'
         }`}
       >
-        <span
-          className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
-          style={{ backgroundColor: value || '#FFFFFF' }}
-        />
-        {!compact && (
-          <>
-            <Palette className="w-3.5 h-3.5" />
-            <span>{lang === 'de' ? 'Farbe' : lang === 'ar' ? 'لون' : 'Renk'}</span>
-          </>
+        <Palette className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+        {value && (
+          <span
+            className="absolute -bottom-0.5 -end-0.5 w-2.5 h-2.5 rounded-full border border-white shadow-xs"
+            style={{ backgroundColor: value }}
+          />
         )}
       </button>
 
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute end-0 top-full mt-1.5 z-40 w-56 bg-white border border-[#E2E5E9] rounded-xl shadow-xl p-3 space-y-2.5"
+          className="absolute end-0 top-full mt-1.5 z-40 w-60 bg-white border border-[#E2E5E9] rounded-xl shadow-xl p-3 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-[#14181F] truncate">{label}</span>
-            <button
-              type="button"
-              onClick={() => {
-                onChange(null);
-                setOpen(false);
-              }}
-              className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#525B68] hover:text-[#E3010B] cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              {lang === 'de' ? 'Reset' : lang === 'ar' ? 'إعادة' : 'Sıfırla'}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {onUndo && (
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={() => onUndo()}
+                  title={lang === 'de' ? 'Rückgängig' : lang === 'ar' ? 'تراجع' : 'Geri Al (Rückgängig)'}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#0B2D59] hover:text-[#E3010B] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  {lang === 'de' ? 'Rückgängig' : lang === 'ar' ? 'تراجع' : 'Geri Al'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(null);
+                  setOpen(false);
+                }}
+                className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#525B68] hover:text-[#E3010B] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                {lang === 'de' ? 'Reset' : lang === 'ar' ? 'إعادة' : 'Sıfırla'}
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-8 gap-1.5">
             {SUBTAB_PALETTE_SWATCHES.map((hex) => {

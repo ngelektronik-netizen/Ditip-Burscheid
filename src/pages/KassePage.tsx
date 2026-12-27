@@ -15,6 +15,14 @@ import { ReceiptCameraModal } from '../components/ReceiptCameraModal';
 import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
+import {
+  buildUnifiedYearTransactions,
+  isIncludedInFinanzamt,
+  isSyntheticDuesTx,
+  type LedgerScope,
+  stripLedgerTag,
+  tagNotesWithLedger,
+} from '../lib/finance';
 import { formatCurrency, formatDateDisplay, todayIso } from '../lib/format';
 import { DEFAULT_KASSE_SUB_ORDER, mergeOrderWithDefaults } from '../lib/order';
 import {
@@ -27,6 +35,7 @@ import {
 import {
   type CashTransaction,
   EXPENSE_CATEGORIES,
+  getDefaultAccountCode,
   INCOME_CATEGORIES,
   type KasseSubTab,
   type Language,
@@ -37,6 +46,7 @@ import {
   type PrivateConfig,
   type PublicConfig,
   type ReceiptRecord,
+  SKR_ACCOUNTS,
   type TransactionCategory,
   type TransactionType,
 } from '../types';
@@ -70,7 +80,33 @@ interface KassePageProps {
   preselectedMemberId?: string | null;
   subTabColors?: Record<string, string>;
   onChangeSubTabColor?: (key: string, color: string | null) => void;
+  canUndoSubTabColor?: boolean;
+  onUndoSubTabColor?: () => void;
   canEditColors?: boolean;
+  restrictedSummaryOnly?: boolean;
+  currentUserKey?: string | null;
+  ledgerScope?: LedgerScope;
+}
+
+const TEA_OPTIONS_STORAGE_KEY = 'ditib_tea_options_v1';
+const DEFAULT_TEA_OPTIONS = ['Çay Ocağı', 'Lahmacun'];
+
+function loadTeaOptions(): string[] {
+  try {
+    const raw = localStorage.getItem(TEA_OPTIONS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed
+          .map((x) => String(x || '').trim())
+          .filter(Boolean);
+        if (cleaned.length > 0) return Array.from(new Set([...DEFAULT_TEA_OPTIONS, ...cleaned]));
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...DEFAULT_TEA_OPTIONS];
 }
 
 const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
@@ -131,12 +167,40 @@ export function KassePage({
   preselectedMemberId = null,
   subTabColors = {},
   onChangeSubTabColor,
+  canUndoSubTabColor = false,
+  onUndoSubTabColor,
   canEditColors = false,
+  restrictedSummaryOnly = false,
+  currentUserKey = null,
+  ledgerScope = 'kasse',
 }: KassePageProps) {
-  const [subTab, setSubTab] = useState<KasseSubTab>(initialSubTab || 'all');
+  const isFinanz = ledgerScope === 'finanz';
+  const [subTab, setSubTab] = useState<KasseSubTab>(() => {
+    const start = initialSubTab || 'all';
+    if (!isFinanz && (start === 'reports' || start === 'finanzamt')) return 'all';
+    return start;
+  });
   const [monthFilter, setMonthFilter] = useState<number | 'all'>('all');
+  const [incomeMemberFilter, setIncomeMemberFilter] = useState<string>('all');
+  const [incomeDateFilter, setIncomeDateFilter] = useState<string>('all');
+  const [incomeAmountFilter, setIncomeAmountFilter] = useState<string>('all');
+  const [incomeSortBy, setIncomeSortBy] = useState<
+    'date_desc' | 'date_asc' | 'name_asc' | 'name_desc' | 'amount_desc' | 'amount_asc'
+  >('date_desc');
   const [printOpen, setPrintOpen] = useState(false);
   const printMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isFinanz && (subTab === 'reports' || subTab === 'finanzamt')) {
+      setSubTab('all');
+    }
+  }, [isFinanz, subTab]);
+
+  useEffect(() => {
+    setIncomeMemberFilter('all');
+    setIncomeDateFilter('all');
+    setIncomeAmountFilter('all');
+  }, [subTab]);
 
   useEffect(() => {
     if (!printOpen) return;
@@ -151,15 +215,20 @@ export function KassePage({
 
   useEffect(() => {
     if (subTabTrigger && initialSubTab) {
-      setSubTab(initialSubTab);
+      if (!isFinanz && (initialSubTab === 'reports' || initialSubTab === 'finanzamt')) {
+        setSubTab('all');
+      } else {
+        setSubTab(initialSubTab);
+      }
     }
-  }, [subTabTrigger, initialSubTab]);
+  }, [subTabTrigger, initialSubTab, isFinanz]);
 
   const [modalType, setModalType] = useState<TransactionType | null>(null);
   const [category, setCategory] = useState<TransactionCategory>('tea_house');
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [accountCode, setAccountCode] = useState<string>('2000');
   const [description, setDescription] = useState('');
   const [personName, setPersonName] = useState('');
   const [memberId, setMemberId] = useState('');
@@ -167,6 +236,24 @@ export function KassePage({
   const [receiptNo, setReceiptNo] = useState('');
   const [draftReceipt, setDraftReceipt] = useState<{ dataUrl: string; fileName: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [teaOptions, setTeaOptions] = useState<string[]>(() => loadTeaOptions());
+  const [newTeaOption, setNewTeaOption] = useState('');
+
+  const handleAddTeaOption = () => {
+    const clean = newTeaOption.trim().slice(0, 60);
+    if (!clean) return;
+    if (!teaOptions.some((o) => o.toLocaleLowerCase('tr') === clean.toLocaleLowerCase('tr'))) {
+      const next = [...teaOptions, clean];
+      setTeaOptions(next);
+      try {
+        localStorage.setItem(TEA_OPTIONS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setDescription(clean);
+    setNewTeaOption('');
+  };
 
   const [cameraMode, setCameraMode] = useState<
     | { kind: 'tx'; tx: CashTransaction }
@@ -185,12 +272,16 @@ export function KassePage({
     return map;
   }, [receipts]);
 
+  const unifiedYearTxs = useMemo(
+    () => buildUnifiedYearTransactions(year, transactions, members, yearPayments),
+    [year, transactions, members, yearPayments],
+  );
+
   const periodTxs = useMemo(() => {
-    return transactions
-      .filter((tx) => tx.year === year)
+    return unifiedYearTxs
       .filter((tx) => (monthFilter === 'all' ? true : tx.month === monthFilter))
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, year, monthFilter]);
+  }, [unifiedYearTxs, monthFilter]);
 
   const summary = useMemo(() => {
     const allIn = periodTxs.filter((tx) => tx.type === 'income');
@@ -262,12 +353,14 @@ export function KassePage({
     setDate(todayIso());
     setAmount('');
     setPaymentMethod(cat === 'contribution_bank' ? 'bank' : 'cash');
-    setDescription('');
+    setAccountCode(getDefaultAccountCode(cat));
+    setDescription(isTeaHouseCategory(cat) ? (teaOptions[0] || 'Çay Ocağı') : '');
     setPersonName('');
     setMemberId('');
     setNotes('');
     setReceiptNo('');
     setDraftReceipt(initialReceipt || null);
+    setNewTeaOption('');
   };
 
   const handleQuickCameraClick = (defaultExpenseCat: TransactionCategory) => {
@@ -276,8 +369,16 @@ export function KassePage({
 
   const handleCategoryChange = (val: TransactionCategory) => {
     setCategory(val);
+    setAccountCode(getDefaultAccountCode(val));
     if (val === 'contribution_bank') setPaymentMethod('bank');
     if (val === 'contribution_cash' || val === 'tea_house') setPaymentMethod('cash');
+    if (isTeaHouseCategory(val)) {
+      setMemberId('');
+      setPersonName('');
+      if (!description.trim() || !teaOptions.includes(description)) {
+        setDescription(teaOptions[0] || 'Çay Ocağı');
+      }
+    }
   };
 
   const handleMemberSelect = (id: string) => {
@@ -300,6 +401,7 @@ export function KassePage({
     const [yStr, mStr] = date.split('-');
     const txYear = Number(yStr) || year;
     const txMonth = Number(mStr) || 1;
+    const isTea = isTeaHouseCategory(category);
     const payload: Omit<CashTransaction, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> = {
       type: modalType,
       category,
@@ -308,11 +410,12 @@ export function KassePage({
       month: txMonth,
       amount: Math.round(amt * 100) / 100,
       paymentMethod,
-      description: description.trim(),
-      personName: personName.trim(),
-      memberId: memberId || undefined,
-      notes: notes.trim(),
+      description: description.trim() || (isTea ? teaOptions[0] || 'Çay Ocağı' : ''),
+      personName: isTea ? '' : personName.trim(),
+      memberId: isTea ? undefined : memberId || undefined,
+      notes: tagNotesWithLedger(notes.trim(), ledgerScope),
       receiptNo: receiptNo.trim(),
+      accountCode: isTea ? undefined : accountCode || getDefaultAccountCode(category),
     };
 
     const attachedReceipt = modalType === 'expense' ? draftReceipt : null;
@@ -358,12 +461,87 @@ export function KassePage({
       ? 'contribution_cash'
       : 'donation';
 
-  const singleIncomeSum =
-    subTab === 'contribution_bank'
-      ? summary.beitragBank
-      : subTab === 'contribution_cash'
-      ? summary.beitragBar
-      : summary.spendeTotal;
+  const singleIncomeBaseList = useMemo(() => {
+    if (!isSingleIncomeTab) return [];
+    return visibleIncomes;
+  }, [isSingleIncomeTab, visibleIncomes]);
+
+  const singleIncomeFilterOptions = useMemo(() => {
+    const names = Array.from(
+      new Set(
+        singleIncomeBaseList
+          .map((tx) => (tx.personName || '').trim())
+          .filter(Boolean),
+      ),
+    ).sort((a, b) => a.localeCompare(b, 'tr', { sensitivity: 'base' }));
+    const amounts = Array.from(
+      new Set(singleIncomeBaseList.map((tx) => Number(tx.amount.toFixed(2)))),
+    ).sort((a, b) => a - b);
+    const dates = Array.from(new Set(singleIncomeBaseList.map((tx) => tx.date))).sort((a, b) =>
+      b.localeCompare(a),
+    );
+    return { names, amounts, dates };
+  }, [singleIncomeBaseList]);
+
+  const filteredSingleIncomes = useMemo(() => {
+    if (!isSingleIncomeTab) return visibleIncomes;
+    const todayStr = todayIso();
+    const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
+    return singleIncomeBaseList
+      .filter((tx) => {
+        if (incomeMemberFilter === 'all') return true;
+        return (tx.personName || '').trim() === incomeMemberFilter;
+      })
+      .filter((tx) => {
+        if (incomeDateFilter === 'all') return true;
+        if (incomeDateFilter === 'today') return tx.date === todayStr;
+        if (incomeDateFilter === 'last7') {
+          const dMs = new Date(`${tx.date}T00:00:00`).getTime();
+          return todayMs - dMs <= 7 * 86400000 && dMs <= todayMs;
+        }
+        if (incomeDateFilter === 'last30') {
+          const dMs = new Date(`${tx.date}T00:00:00`).getTime();
+          return todayMs - dMs <= 30 * 86400000 && dMs <= todayMs;
+        }
+        return tx.date === incomeDateFilter;
+      })
+      .filter((tx) => {
+        if (incomeAmountFilter === 'all') return true;
+        if (incomeAmountFilter === 'lt25') return tx.amount < 25;
+        if (incomeAmountFilter === '25to100') return tx.amount >= 25 && tx.amount <= 100;
+        if (incomeAmountFilter === 'gt100') return tx.amount > 100;
+        return Number(tx.amount.toFixed(2)) === Number(incomeAmountFilter);
+      })
+      .sort((a, b) => {
+        if (incomeSortBy === 'date_asc') return a.date.localeCompare(b.date);
+        if (incomeSortBy === 'name_asc') {
+          return (a.personName || '').localeCompare(b.personName || '', 'tr', { sensitivity: 'base' });
+        }
+        if (incomeSortBy === 'name_desc') {
+          return (b.personName || '').localeCompare(a.personName || '', 'tr', { sensitivity: 'base' });
+        }
+        if (incomeSortBy === 'amount_desc') return b.amount - a.amount;
+        if (incomeSortBy === 'amount_asc') return a.amount - b.amount;
+        return b.date.localeCompare(a.date);
+      });
+  }, [
+    isSingleIncomeTab,
+    visibleIncomes,
+    singleIncomeBaseList,
+    incomeMemberFilter,
+    incomeDateFilter,
+    incomeAmountFilter,
+    incomeSortBy,
+  ]);
+
+  const singleIncomeSum = isSingleIncomeTab
+    ? filteredSingleIncomes.reduce((s, x) => s + x.amount, 0)
+    : 0;
+  const hasSingleIncomeFilters =
+    incomeMemberFilter !== 'all' ||
+    incomeDateFilter !== 'all' ||
+    incomeAmountFilter !== 'all' ||
+    incomeSortBy !== 'date_desc';
 
   const renderIncomeTable = (list: CashTransaction[]) => {
     if (list.length === 0) {
@@ -383,42 +561,65 @@ export function KassePage({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E2E5E9]">
-            {list.map((tx) => (
-              <tr key={tx.id} className="hover:bg-[#F8F9FA]">
-                <td
-                  className="py-2.5 px-4 font-mono text-xs text-[#525B68] whitespace-nowrap tabular-nums"
-                  dir="ltr"
-                >
-                  {formatDateDisplay(tx.date, lang)}
-                </td>
-                <td className="py-2.5 px-3">
-                  <div className="text-xs font-semibold text-[#14181F]">
-                    {t.txCategories[tx.category]}
-                    {tx.personName ? ` · ${tx.personName}` : ''}
-                  </div>
-                  <div className="text-xs text-[#525B68]">
-                    {tx.paymentMethod === 'cash' ? t.payCash : t.payBank}
-                    {tx.description ? ` · ${tx.description}` : ''}
-                    {tx.notes ? ` · ${tx.notes}` : ''}
-                  </div>
-                </td>
-                <td className="py-2.5 px-3 text-end font-mono font-semibold text-[#15803D] whitespace-nowrap tabular-nums">
-                  +{formatCurrency(tx.amount, lang)}
-                </td>
-                <td className="py-2.5 px-3 text-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(t.confirmDelete)) onDeleteTransaction(tx);
-                    }}
-                    title={t.deleteBtn}
-                    className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
+            {list.map((tx) => {
+              const isAutoDues = isSyntheticDuesTx(tx);
+              return (
+                <tr key={tx.id} className="hover:bg-[#F8F9FA]">
+                  <td
+                    className="py-2.5 px-4 font-mono text-xs text-[#525B68] whitespace-nowrap tabular-nums"
+                    dir="ltr"
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </td>
-              </tr>
-            ))}
+                    {formatDateDisplay(tx.date, lang)}
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#14181F]">
+                      <span>
+                        {t.txCategories[tx.category]}
+                        {tx.personName ? ` · ${tx.personName}` : ''}
+                      </span>
+                      {isAutoDues && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#EFF6FF] text-[#0B2D59] border border-[#BFDBFE] rounded">
+                          {lang === 'de' ? 'Mitgliederliste' : 'Aidat Takibi'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[#525B68]">
+                      {tx.paymentMethod === 'cash' ? t.payCash : t.payBank}
+                      {tx.description ? ` · ${tx.description}` : ''}
+                      {stripLedgerTag(tx.notes) ? ` · ${stripLedgerTag(tx.notes)}` : ''}
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3 text-end font-mono font-semibold text-[#15803D] whitespace-nowrap tabular-nums">
+                    +{formatCurrency(tx.amount, lang)}
+                  </td>
+                  <td className="py-2.5 px-3 text-end">
+                    {isAutoDues ? (
+                      <span
+                        title={
+                          lang === 'de'
+                            ? 'Wird in der Mitgliederliste verwaltet'
+                            : 'Üye Aidat Takibinden otomatik yansır'
+                        }
+                        className="text-[10px] font-medium text-[#525B68]"
+                      >
+                        —
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(t.confirmDelete)) onDeleteTransaction(tx);
+                        }}
+                        title={t.deleteBtn}
+                        className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -461,6 +662,7 @@ export function KassePage({
                     <div className="text-xs text-[#525B68]">
                       {tx.paymentMethod === 'cash' ? t.payCash : t.payBank}
                       {tx.description ? ` · ${tx.description}` : ''}
+                      {stripLedgerTag(tx.notes) ? ` · ${stripLedgerTag(tx.notes)}` : ''}
                       {hasReceipt ? ` · ${t.receiptAttachedLabel}` : ''}
                     </div>
                   </td>
@@ -512,30 +714,145 @@ export function KassePage({
     );
   };
 
-  const SUB_TABS: KasseSubTab[] = useMemo(
-    () => mergeOrderWithDefaults(subTabOrder, DEFAULT_KASSE_SUB_ORDER),
-    [subTabOrder],
-  );
+  const SUB_TABS: KasseSubTab[] = useMemo(() => {
+    const ordered = mergeOrderWithDefaults(subTabOrder, DEFAULT_KASSE_SUB_ORDER);
+    if (!isFinanz) {
+      return ordered.filter((k) => k !== 'reports' && k !== 'finanzamt');
+    }
+    return ordered;
+  }, [subTabOrder, isFinanz]);
 
   const finanzamtSummary = useMemo(() => {
-    const yearNonTea = transactions.filter(
-      (tx) => tx.year === year && !isTeaHouseCategory(tx.category),
-    );
+    const included = unifiedYearTxs.filter((tx) => isIncludedInFinanzamt(tx));
+    const autoDuesCount = included.filter((tx) => isSyntheticDuesTx(tx)).length;
     const months = MONTH_KEYS.map((mk, idx) => {
       const mNum = idx + 1;
-      const mTxs = yearNonTea.filter((tx) => tx.month === mNum);
+      const mTxs = included.filter((tx) => tx.month === mNum);
       const income = mTxs.filter((tx) => tx.type === 'income').reduce((s, x) => s + x.amount, 0);
       const expense = mTxs.filter((tx) => tx.type === 'expense').reduce((s, x) => s + x.amount, 0);
       return { mk, mNum, count: mTxs.length, income, expense, net: income - expense };
     });
+    const skrRows = SKR_ACCOUNTS.map((acc) => {
+      const aTxs = included.filter(
+        (tx) => (tx.accountCode || getDefaultAccountCode(tx.category)) === acc.code,
+      );
+      const income = aTxs.filter((tx) => tx.type === 'income').reduce((s, x) => s + x.amount, 0);
+      const expense = aTxs.filter((tx) => tx.type === 'expense').reduce((s, x) => s + x.amount, 0);
+      return { ...acc, count: aTxs.length, income, expense, net: income - expense };
+    });
+
+    // Group member dues by member so each member appears ONCE with their annual total
+    type GroupedEntry = {
+      id: string;
+      date: string;
+      accountCode: string;
+      type: TransactionType;
+      categoryLabel: string;
+      personLabel: string;
+      amount: number;
+      monthCount?: number;
+    };
+    const memberDuesMap = new Map<
+      string,
+      {
+        memberKey: string;
+        personName: string;
+        latestDate: string;
+        amount: number;
+        count: number;
+        hasCash: boolean;
+        hasBank: boolean;
+      }
+    >();
+    const otherRows: GroupedEntry[] = [];
+
+    for (const tx of included) {
+      if (
+        tx.type === 'income' &&
+        (tx.category === 'contribution_cash' || tx.category === 'contribution_bank')
+      ) {
+        const key =
+          tx.memberId ||
+          (tx.personName || '').trim().toLocaleLowerCase('tr') ||
+          tx.id;
+        const cur = memberDuesMap.get(key);
+        if (cur) {
+          cur.amount += tx.amount;
+          cur.count += 1;
+          if (tx.date > cur.latestDate) cur.latestDate = tx.date;
+          if (tx.paymentMethod === 'bank') cur.hasBank = true;
+          else cur.hasCash = true;
+        } else {
+          memberDuesMap.set(key, {
+            memberKey: key,
+            personName: tx.personName || (lang === 'de' ? 'Mitglied' : 'Üye'),
+            latestDate: tx.date,
+            amount: tx.amount,
+            count: 1,
+            hasCash: tx.paymentMethod !== 'bank',
+            hasBank: tx.paymentMethod === 'bank',
+          });
+        }
+      } else {
+        otherRows.push({
+          id: tx.id,
+          date: tx.date,
+          accountCode: tx.accountCode || getDefaultAccountCode(tx.category),
+          type: tx.type,
+          categoryLabel: t.txCategories[tx.category],
+          personLabel:
+            [tx.personName, tx.description, stripLedgerTag(tx.notes)]
+              .filter(Boolean)
+              .join(' · ') || '—',
+          amount: tx.amount,
+        });
+      }
+    }
+
+    const groupedDuesRows: GroupedEntry[] = Array.from(memberDuesMap.values())
+      .sort((a, b) => a.personName.localeCompare(b.personName, 'tr', { sensitivity: 'base' }))
+      .map((g) => ({
+        id: `grp_dues_${g.memberKey}`,
+        date: g.latestDate,
+        accountCode: '2000',
+        type: 'income',
+        categoryLabel:
+          g.hasBank && g.hasCash
+            ? lang === 'de'
+              ? 'Beitrag (Bar/Bank)'
+              : 'Elden / Banka Aidat'
+            : g.hasBank
+            ? t.txCategories.contribution_bank
+            : t.txCategories.contribution_cash,
+        personLabel:
+          lang === 'de'
+            ? `${g.personName} · ${g.count} Monat(e) Gesamt`
+            : `${g.personName} · ${g.count} ay toplam aidat`,
+        amount: Math.round(g.amount * 100) / 100,
+        monthCount: g.count,
+      }));
+
+    otherRows.sort((a, b) => b.date.localeCompare(a.date));
+    const displayRows = [...groupedDuesRows, ...otherRows];
+
     const totalIn = months.reduce((s, m) => s + m.income, 0);
     const totalOut = months.reduce((s, m) => s + m.expense, 0);
-    return { months, count: yearNonTea.length, totalIn, totalOut, net: totalIn - totalOut };
-  }, [transactions, year]);
+    return {
+      entries: included,
+      displayRows,
+      autoDuesCount,
+      months,
+      skrRows,
+      count: included.length,
+      totalIn,
+      totalOut,
+      net: totalIn - totalOut,
+    };
+  }, [unifiedYearTxs, lang, t.txCategories]);
 
   const handlePrintKasse = async (mode: KasseCustomPdfMode) => {
     setPrintOpen(false);
-    await generateKasseCustomPdf(year, transactions, mode, publicConfig, privateConfig);
+    await generateKasseCustomPdf(year, unifiedYearTxs, mode, publicConfig, privateConfig);
   };
 
   const activeSubColor = subTabColors[`kasse:${subTab}`];
@@ -545,15 +862,110 @@ export function KassePage({
     return { backgroundColor: bg, color: getSubTabTextColor(bg), borderColor: 'rgba(0,0,0,0.14)' };
   };
 
+  if (restrictedSummaryOnly) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[#E2E5E9]">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#14181F]">
+              {isFinanz ? 'Finanz' : t.kasseTitle}
+            </h1>
+            <p className="text-sm text-[#525B68] mt-1">
+              {lang === 'de'
+                ? 'Eingeschränkte Ansicht (Vorstand): Nur Gesamtübersicht.'
+                : lang === 'ar'
+                ? 'عرض محدود للإدارة: الملخص العام فقط.'
+                : 'Yönetici Görünümü: Yalnızca genel özet toplamları görüntülenir.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <YearSelector
+              lang={lang}
+              year={year}
+              years={years}
+              onChangeYear={onChangeYear}
+              onAddYear={onAddYear}
+              ariaLabel={t.fiscalYearLabel}
+            />
+            <select
+              value={monthFilter === 'all' ? 'all' : String(monthFilter)}
+              onChange={(e) =>
+                setMonthFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+              }
+              aria-label={t.allMonthsLabel}
+              className="px-3 py-2 text-sm bg-white border border-[#E2E5E9] rounded-xl text-[#14181F]"
+            >
+              <option value="all">{t.allMonthsLabel}</option>
+              {MONTH_KEYS.map((mk, idx) => (
+                <option key={mk} value={idx + 1}>
+                  {t.monthsLong[mk]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
+          <div style={cardStyleFor('tea_house')} className="min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4">
+            <p className="text-xs opacity-75 truncate">{subLabels.tea_house}</p>
+            <p className="font-mono text-lg sm:text-xl font-semibold mt-1 tabular-nums truncate">
+              {formatCurrency(summary.teaNet, lang)}
+            </p>
+            <p className="text-[11px] opacity-75 mt-0.5 tabular-nums truncate">
+              +{formatCurrency(summary.teaIn, lang)} / -{formatCurrency(summary.canteenOut, lang)}
+            </p>
+          </div>
+          <div style={cardStyleFor('contribution_bank')} className="min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4">
+            <p className="text-xs opacity-75 truncate">{subLabels.contribution_bank}</p>
+            <p className="font-mono text-lg sm:text-xl font-semibold mt-1 tabular-nums truncate text-[#15803D]">
+              +{formatCurrency(summary.beitragBank, lang)}
+            </p>
+          </div>
+          <div style={cardStyleFor('contribution_cash')} className="min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4">
+            <p className="text-xs opacity-75 truncate">{subLabels.contribution_cash}</p>
+            <p className="font-mono text-lg sm:text-xl font-semibold mt-1 tabular-nums truncate text-[#15803D]">
+              +{formatCurrency(summary.beitragBar, lang)}
+            </p>
+          </div>
+          <div style={cardStyleFor('donation')} className="min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4">
+            <p className="text-xs opacity-75 truncate">{subLabels.donation}</p>
+            <p className="font-mono text-lg sm:text-xl font-semibold mt-1 tabular-nums truncate text-[#15803D]">
+              +{formatCurrency(summary.spendeTotal, lang)}
+            </p>
+          </div>
+          <div style={cardStyleFor('all')} className="min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4 col-span-2 lg:col-span-1">
+            <p className="text-xs opacity-75 truncate">{t.netBalanceLabel}</p>
+            <p
+              className={`font-mono text-lg sm:text-xl font-semibold mt-1 tabular-nums truncate ${
+                summary.net >= 0 ? 'text-[#14181F]' : 'text-[#B91C1C]'
+              }`}
+            >
+              {formatCurrency(summary.net, lang)}
+            </p>
+            <p className="text-[11px] opacity-75 mt-0.5 tabular-nums truncate">
+              +{formatCurrency(summary.totalIn, lang)} / -{formatCurrency(summary.totalOut, lang)}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[#E2E5E9]">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#14181F]">
-            {t.kasseTitle}
+            {isFinanz ? 'Finanz' : t.kasseTitle}
           </h1>
-          <p className="text-sm text-[#525B68] mt-1">{t.kasseSubtitle}</p>
+          <p className="text-sm text-[#525B68] mt-1">
+            {isFinanz
+              ? lang === 'de'
+                ? 'Alle hier eingetragenen Einnahmen und Ausgaben fließen in die Finanzamt-Steuererklärung ein (Kasse bleibt separat).'
+                : 'Buraya girilen tüm gelir ve giderler Finanzamt / Steuererklärung raporuna dahil edilir (Kasa hariç tutulur).'
+              : t.kasseSubtitle}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -661,6 +1073,8 @@ export function KassePage({
               label={subLabels[subTab]}
               value={activeSubColor}
               onChange={(hex) => onChangeSubTabColor(`kasse:${subTab}`, hex)}
+              canUndo={canUndoSubTabColor}
+              onUndo={onUndoSubTabColor}
             />
           )}
         </div>
@@ -671,6 +1085,8 @@ export function KassePage({
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
         <button
           type="button"
+          data-color-id="kpi_tea"
+          data-color-label={`${subLabels.tea_house} Kartı`}
           onClick={() => setSubTab('tea_house')}
           style={cardStyleFor('tea_house')}
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#E3010B]/50 cursor-pointer"
@@ -686,6 +1102,8 @@ export function KassePage({
 
         <button
           type="button"
+          data-color-id="kpi_bank"
+          data-color-label={`${subLabels.contribution_bank} Kartı`}
           onClick={() => setSubTab('contribution_bank')}
           style={cardStyleFor('contribution_bank')}
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
@@ -698,6 +1116,8 @@ export function KassePage({
 
         <button
           type="button"
+          data-color-id="kpi_cash"
+          data-color-label={`${subLabels.contribution_cash} Kartı`}
           onClick={() => setSubTab('contribution_cash')}
           style={cardStyleFor('contribution_cash')}
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
@@ -710,6 +1130,8 @@ export function KassePage({
 
         <button
           type="button"
+          data-color-id="kpi_donation"
+          data-color-label={`${subLabels.donation} Kartı`}
           onClick={() => setSubTab('donation')}
           style={cardStyleFor('donation')}
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
@@ -722,6 +1144,8 @@ export function KassePage({
 
         <button
           type="button"
+          data-color-id="kpi_net"
+          data-color-label={t.netBalanceLabel}
           onClick={() => setSubTab('all')}
           style={cardStyleFor('all')}
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#14181F]/40 cursor-pointer col-span-2 lg:col-span-1"
@@ -745,7 +1169,11 @@ export function KassePage({
       {subTab === 'tea_house' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
           {/* Tea House Income */}
-          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+          <section
+            data-color-id="tea_income_card"
+            data-color-label="Çay Ocağı · Giriş Bölümü"
+            className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <div>
                 <h2 className="text-base font-semibold text-[#14181F]">{subLabels.tea_house} · {t.incomeTitle}</h2>
@@ -755,6 +1183,8 @@ export function KassePage({
               </div>
               <button
                 type="button"
+                data-color-id="tea_income_btn"
+                data-color-label="Çay Ocağı · Giriş Butonu"
                 onClick={() => openAddModal('income', 'tea_house')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl cursor-pointer"
               >
@@ -766,7 +1196,11 @@ export function KassePage({
           </section>
 
           {/* Tea House Expense + Camera */}
-          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+          <section
+            data-color-id="tea_expense_card"
+            data-color-label="Çay Ocağı · Çıkış Bölümü"
+            className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <div>
                 <h2 className="text-base font-semibold text-[#14181F]">{subLabels.tea_house} · {t.expenseTitle}</h2>
@@ -777,6 +1211,8 @@ export function KassePage({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  data-color-id="tea_camera_btn"
+                  data-color-label="Çay Ocağı · Fiş Kamera Butonu"
                   onClick={() => handleQuickCameraClick('canteen_expense')}
                   title={t.receiptCameraBtn}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B] rounded-xl cursor-pointer"
@@ -786,6 +1222,8 @@ export function KassePage({
                 </button>
                 <button
                   type="button"
+                  data-color-id="tea_expense_btn"
+                  data-color-label="Çay Ocağı · Çıkış Butonu"
                   onClick={() => openAddModal('expense', 'canteen_expense')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
                 >
@@ -800,16 +1238,22 @@ export function KassePage({
       )}
 
       {isSingleIncomeTab && (
-        <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+        <section
+          data-color-id={`single_income_${subTab}`}
+          data-color-label={`${subLabels[subTab]} Bölümü`}
+          className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[#E2E5E9]">
             <div>
               <h2 className="text-base font-semibold text-[#14181F]">{subLabels[subTab]}</h2>
               <p className="text-xs font-mono text-[#15803D] font-semibold tabular-nums mt-0.5">
-                {t.totalIncomeLabel}: +{formatCurrency(singleIncomeSum, lang)}
+                {t.totalIncomeLabel}: +{formatCurrency(singleIncomeSum, lang)} ({filteredSingleIncomes.length})
               </p>
             </div>
             <button
               type="button"
+              data-color-id={`single_income_btn_${subTab}`}
+              data-color-label={`${subLabels[subTab]} · Giriş Butonu`}
               onClick={() => openAddModal('income', singleIncomeDefaultCat)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl cursor-pointer"
             >
@@ -817,12 +1261,97 @@ export function KassePage({
               Giriş
             </button>
           </div>
-          {renderIncomeTable(visibleIncomes)}
+
+          {/* Dropdown Filters: Üye İsmi · Tarih · Aidat/Tutar · Sıralama */}
+          <div className="px-4 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9] flex flex-wrap items-center gap-2">
+            <select
+              value={incomeMemberFilter}
+              onChange={(e) => setIncomeMemberFilter(e.target.value)}
+              aria-label={lang === 'de' ? 'Nach Mitglied filtern' : 'Üye ismine göre filtrele'}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E2E5E9] rounded-xl text-[#14181F]"
+            >
+              <option value="all">{lang === 'de' ? 'Alle Mitglieder' : 'Tüm Üyeler / Kişiler'}</option>
+              {singleIncomeFilterOptions.names.map((nm) => (
+                <option key={nm} value={nm}>
+                  {nm}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={incomeDateFilter}
+              onChange={(e) => setIncomeDateFilter(e.target.value)}
+              aria-label={lang === 'de' ? 'Nach Datum filtern' : 'Tarihe göre filtrele'}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E2E5E9] rounded-xl text-[#14181F]"
+            >
+              <option value="all">{lang === 'de' ? 'Alle Daten' : 'Tüm Tarihler'}</option>
+              <option value="today">{lang === 'de' ? 'Heute' : 'Bugün'}</option>
+              <option value="last7">{lang === 'de' ? 'Letzte 7 Tage' : 'Son 7 Gün'}</option>
+              <option value="last30">{lang === 'de' ? 'Letzte 30 Tage' : 'Son 30 Gün'}</option>
+              {singleIncomeFilterOptions.dates.slice(0, 24).map((dt) => (
+                <option key={dt} value={dt}>
+                  {formatDateDisplay(dt, lang)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={incomeAmountFilter}
+              onChange={(e) => setIncomeAmountFilter(e.target.value)}
+              aria-label={lang === 'de' ? 'Nach Betrag filtern' : 'Tutara göre filtrele'}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E2E5E9] rounded-xl text-[#14181F] font-mono"
+            >
+              <option value="all">{lang === 'de' ? 'Alle Beträge' : 'Tüm Tutarlar'}</option>
+              <option value="lt25">&lt; 25 €</option>
+              <option value="25to100">25 € – 100 €</option>
+              <option value="gt100">&gt; 100 €</option>
+              {singleIncomeFilterOptions.amounts.slice(0, 15).map((amt) => (
+                <option key={amt} value={String(amt)}>
+                  {formatCurrency(amt, lang)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={incomeSortBy}
+              onChange={(e) => setIncomeSortBy(e.target.value as typeof incomeSortBy)}
+              aria-label={lang === 'de' ? 'Sortierung' : 'Sıralama'}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E2E5E9] rounded-xl text-[#14181F]"
+            >
+              <option value="date_desc">{lang === 'de' ? 'Datum (neu → alt)' : 'Tarih (Yeni → Eski)'}</option>
+              <option value="date_asc">{lang === 'de' ? 'Datum (alt → neu)' : 'Tarih (Eski → Yeni)'}</option>
+              <option value="name_asc">{lang === 'de' ? 'Name (A–Z)' : 'Üye İsmi (A–Z)'}</option>
+              <option value="name_desc">{lang === 'de' ? 'Name (Z–A)' : 'Üye İsmi (Z–A)'}</option>
+              <option value="amount_desc">{lang === 'de' ? 'Betrag (hoch → niedrig)' : 'Tutar (Yüksek → Düşük)'}</option>
+              <option value="amount_asc">{lang === 'de' ? 'Betrag (niedrig → hoch)' : 'Tutar (Düşük → Yüksek)'}</option>
+            </select>
+
+            {hasSingleIncomeFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIncomeMemberFilter('all');
+                  setIncomeDateFilter('all');
+                  setIncomeAmountFilter('all');
+                  setIncomeSortBy('date_desc');
+                }}
+                className="px-2.5 py-1.5 text-xs font-semibold text-[#E3010B] bg-white border border-[#E3010B]/30 hover:bg-[#FEF2F2] rounded-xl cursor-pointer"
+              >
+                {lang === 'de' ? 'Zurücksetzen' : 'Temizle'}
+              </button>
+            )}
+          </div>
+
+          {renderIncomeTable(filteredSingleIncomes)}
         </section>
       )}
 
       {subTab === 'expenses' && (
-        <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+        <section
+          data-color-id="expenses_card"
+          data-color-label="Genel Çıkışlar Bölümü"
+          className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[#E2E5E9]">
             <div>
               <h2 className="text-base font-semibold text-[#14181F]">{subLabels.expenses}</h2>
@@ -841,6 +1370,8 @@ export function KassePage({
               </button>
               <button
                 type="button"
+                data-color-id="expenses_add_btn"
+                data-color-label="Genel Çıkışlar · Çıkış Butonu"
                 onClick={() => openAddModal('expense', 'building_expense')}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
               >
@@ -856,11 +1387,17 @@ export function KassePage({
       {subTab === 'all' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
           {/* Income */}
-          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+          <section
+            data-color-id="all_income_card"
+            data-color-label="Genel Özet · Girişler Bölümü"
+            className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <h2 className="text-base font-semibold text-[#14181F]">{t.incomeTitle}</h2>
               <button
                 type="button"
+                data-color-id="all_income_btn"
+                data-color-label="Genel Özet · Giriş Butonu"
                 onClick={() => openAddModal('income')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl whitespace-nowrap cursor-pointer"
               >
@@ -872,12 +1409,18 @@ export function KassePage({
           </section>
 
           {/* Expense */}
-          <section className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+          <section
+            data-color-id="all_expense_card"
+            data-color-label="Genel Özet · Çıkışlar Bölümü"
+            className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
               <h2 className="text-base font-semibold text-[#14181F]">{t.expenseTitle}</h2>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  data-color-id="all_camera_btn"
+                  data-color-label="Genel Özet · Fiş Kamera Butonu"
                   onClick={() => handleQuickCameraClick('building_expense')}
                   title={t.receiptCameraBtn}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B] rounded-xl whitespace-nowrap cursor-pointer"
@@ -887,6 +1430,8 @@ export function KassePage({
                 </button>
                 <button
                   type="button"
+                  data-color-id="all_expense_btn"
+                  data-color-label="Genel Özet · Çıkış Butonu"
                   onClick={() => openAddModal('expense')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl whitespace-nowrap cursor-pointer"
                 >
@@ -900,7 +1445,7 @@ export function KassePage({
         </div>
       )}
 
-      {subTab === 'reports' && (
+      {isFinanz && subTab === 'reports' && (
         <ReportsPage
           t={t}
           lang={lang}
@@ -915,11 +1460,16 @@ export function KassePage({
           publicConfig={publicConfig}
           privateConfig={privateConfig}
           preselectedMemberId={preselectedMemberId}
+          currentUserKey={currentUserKey}
         />
       )}
 
-      {subTab === 'finanzamt' && (
-        <section className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden">
+      {isFinanz && subTab === 'finanzamt' && (
+        <section
+          data-color-id="finanzamt_card"
+          data-color-label="Finanzamt Bölümü"
+          className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[#E2E5E9]">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-[#14181F]">
@@ -927,26 +1477,56 @@ export function KassePage({
               </h2>
               <p className="text-xs text-[#525B68] mt-0.5">
                 {lang === 'de'
-                  ? 'Alle monatlichen Einnahmen und Ausgaben ohne Teehaus / Kantine.'
+                  ? 'Alle Einnahmen und Ausgaben aus Finanz sowie bezahlte Mitgliedsbeiträge (Kasse ausgeschlossen).'
                   : lang === 'ar'
-                  ? 'جميع الإيرادات والمصروفات الشهرية باستثناء المقهى.'
-                  : 'Çay ocağı gelir ve giderleri hariç tüm gelir-giderlerin aylık dökümü.'}
+                  ? 'جميع الإيرادات والمصروفات المسجلة في المالية والاشتراكات (باستثناء الصندوق).'
+                  : 'Finanz sayfasındaki tüm gelir-giderler ve üye aidatları dahildir (Kasa hariç).'}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => generateFinanzamtMonthlyPdf(year, transactions, publicConfig, privateConfig)}
+              data-color-id="finanzamt_pdf_btn"
+              data-color-label="Finanzamt PDF Butonu"
+              onClick={() => generateFinanzamtMonthlyPdf(year, unifiedYearTxs, publicConfig, privateConfig)}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B2D59] hover:bg-[#E3010B] rounded-xl transition-colors cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               <span>
                 {lang === 'de'
-                  ? 'PDF / Drucken (ohne Teehaus)'
+                  ? 'PDF / Drucken (Finanzamt)'
                   : lang === 'ar'
                   ? 'تحميل PDF / طباعة'
                   : 'Finanzamt PDF İndir / Drucken'}
               </span>
             </button>
+          </div>
+
+          <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9] flex flex-wrap items-center justify-between gap-2 text-xs text-[#374151]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                <strong className="text-[#0B2D59]">Finanzamt:</strong>{' '}
+                {privateConfig?.finanzamt || 'Finanzamt AG Leverkusen'}
+              </span>
+              <span>
+                <strong className="text-[#0B2D59]">St.-Nr.:</strong>{' '}
+                <span className="font-mono">{privateConfig?.steuernummer || '230 - 5724/2226'}</span>
+              </span>
+              <span>
+                <strong className="text-[#0B2D59]">IBAN:</strong>{' '}
+                <span className="font-mono">{publicConfig.iban || 'DE70 3705 0299 1381 1004 79'}</span>
+              </span>
+              <span>
+                <strong className="text-[#0B2D59]">BIC:</strong>{' '}
+                <span className="font-mono">{publicConfig.bic || 'COKSDE33xxx'}</span>
+              </span>
+            </div>
+            {finanzamtSummary.autoDuesCount > 0 && (
+              <span className="px-2 py-0.5 bg-[#EFF6FF] text-[#0B2D59] border border-[#BFDBFE] rounded font-semibold">
+                {lang === 'de'
+                  ? `${finanzamtSummary.autoDuesCount} Mitgliedsbeiträge automatisch enthalten`
+                  : `${finanzamtSummary.autoDuesCount} üye aidatı otomatik dahil edildi`}
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-px bg-[#E2E5E9] border-b border-[#E2E5E9]">
@@ -1021,11 +1601,114 @@ export function KassePage({
               </tfoot>
             </table>
           </div>
+
+          <div className="border-t border-[#E2E5E9]">
+            <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9]">
+              <h3 className="text-xs sm:text-sm font-bold text-[#0B2D59]">
+                Kontonummern-Übersicht (SKR · {lang === 'de' ? 'ohne Teehaus' : 'Çay Ocağı hariç'})
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse min-w-[520px]">
+                <thead>
+                  <tr className="bg-white border-b border-[#E2E5E9] text-xs font-semibold text-[#525B68]">
+                    <th className="py-2.5 px-4 text-start w-24">Kontonummer</th>
+                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Kategorie' : 'Kategori'}</th>
+                    <th className="py-2.5 px-3 text-center">{lang === 'de' ? 'Anzahl' : 'Adet'}</th>
+                    <th className="py-2.5 px-3 text-end">{t.incomeTitle}</th>
+                    <th className="py-2.5 px-3 text-end">{t.expenseTitle}</th>
+                    <th className="py-2.5 px-4 text-end">{t.netBalanceLabel}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E5E9]">
+                  {finanzamtSummary.skrRows.map((row) => (
+                    <tr key={row.code} className="hover:bg-[#F8F9FA]">
+                      <td className="py-2 px-4 font-mono text-xs font-bold text-[#0B2D59] tabular-nums">
+                        {row.range}
+                      </td>
+                      <td className="py-2 px-3 text-xs text-[#14181F]">{row.label}</td>
+                      <td className="py-2 px-3 text-center font-mono text-xs text-[#525B68] tabular-nums">
+                        {row.count}
+                      </td>
+                      <td className="py-2 px-3 text-end font-mono text-xs text-[#15803D] tabular-nums">
+                        +{formatCurrency(row.income, lang)}
+                      </td>
+                      <td className="py-2 px-3 text-end font-mono text-xs text-[#B91C1C] tabular-nums">
+                        -{formatCurrency(row.expense, lang)}
+                      </td>
+                      <td className="py-2 px-4 text-end font-mono text-xs font-semibold text-[#14181F] tabular-nums">
+                        {formatCurrency(row.net, lang)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="border-t border-[#E2E5E9]">
+            <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9] flex items-center justify-between gap-2">
+              <h3 className="text-xs sm:text-sm font-bold text-[#0B2D59]">
+                {lang === 'de'
+                  ? 'Einzelbuchungen & Mitgliedsbeiträge'
+                  : 'Dahil Edilen İşlemler ve Aidatlar'}
+              </h3>
+              <span className="text-xs font-mono text-[#525B68] tabular-nums">
+                {finanzamtSummary.displayRows.length}
+              </span>
+            </div>
+            {finanzamtSummary.displayRows.length === 0 ? (
+              <p className="p-6 text-center text-xs text-[#525B68]">
+                {lang === 'de'
+                  ? 'Keine Buchungen oder bezahlten Mitgliedsbeiträge für dieses Jahr vorhanden.'
+                  : 'Bu yıl için kayıtlı işlem veya ödenmiş üye aidatı bulunamadı.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-xs border-collapse min-w-[560px]">
+                  <thead className="sticky top-0 bg-white border-b border-[#E2E5E9] text-[#525B68]">
+                    <tr>
+                      <th className="py-2 px-4 text-start">{t.dateLabel}</th>
+                      <th className="py-2 px-3 text-start">Konto</th>
+                      <th className="py-2 px-3 text-start">{t.categoryLabel}</th>
+                      <th className="py-2 px-3 text-start">{lang === 'de' ? 'Mitglied / Beschreibung' : 'Üye / Açıklama'}</th>
+                      <th className="py-2 px-4 text-end">{t.amountLabel}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E5E9]">
+                    {finanzamtSummary.displayRows.slice(0, 200).map((row) => (
+                      <tr key={row.id} className="hover:bg-[#F8F9FA]">
+                        <td className="py-2 px-4 font-mono text-[#525B68] whitespace-nowrap tabular-nums">
+                          {formatDateDisplay(row.date, lang)}
+                        </td>
+                        <td className="py-2 px-3 font-mono font-semibold text-[#0B2D59]">
+                          {row.accountCode}
+                        </td>
+                        <td className="py-2 px-3 text-[#14181F]">
+                          {row.categoryLabel}
+                        </td>
+                        <td className="py-2 px-3 text-[#525B68]">
+                          {row.personLabel}
+                        </td>
+                        <td
+                          className={`py-2 px-4 text-end font-mono font-semibold tabular-nums whitespace-nowrap ${
+                            row.type === 'income' ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                          }`}
+                        >
+                          {row.type === 'income' ? '+' : '-'}
+                          {formatCurrency(row.amount, lang)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </section>
       )}
 
       {subTab === 'stats' && (
-        <KasseStatsPanel lang={lang} year={year} transactions={transactions} />
+        <KasseStatsPanel lang={lang} year={year} transactions={unifiedYearTxs} />
       )}
 
       {/* Add Income / Expense Modal */}
@@ -1121,38 +1804,108 @@ export function KassePage({
                 </div>
               </div>
 
-              {modalType === 'income' && (
+              {isTeaHouseCategory(category) ? (
+                <div className="rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] p-3.5 space-y-3">
+                  <label className="block text-xs font-semibold text-[#14181F]">
+                    {lang === 'de' ? 'Teehaus-Artikel / Option wählen' : 'Çay Ocağı Seçeneği'}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {teaOptions.map((opt) => {
+                      const active = description === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setDescription(opt)}
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                              : 'bg-white text-[#14181F] border-[#E2E5E9] hover:border-[#E3010B]/50'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={newTeaOption}
+                      onChange={(e) => setNewTeaOption(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddTeaOption();
+                        }
+                      }}
+                      placeholder={lang === 'de' ? 'Neue Option (z.B. Köfte, Ayran)...' : 'Yeni seçenek ekle (örn. Köfte, Ayran)...'}
+                      className="flex-1 px-3 py-1.5 text-xs border border-[#E2E5E9] rounded-lg bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddTeaOption}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B2D59] hover:bg-[#E3010B] rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {lang === 'de' ? 'Option hinzufügen' : 'Seçenek Ekle'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
                 <>
                   <div>
                     <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      {t.memberOptionalLabel}
+                      Kontonummer (SKR · Finanzamt)
                     </label>
                     <select
-                      value={memberId}
-                      onChange={(e) => handleMemberSelect(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                      value={accountCode}
+                      onChange={(e) => setAccountCode(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono"
                     >
-                      <option value="">—</option>
-                      {sortedMembers.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.fullName}
+                      {SKR_ACCOUNTS.map((acc) => (
+                        <option key={acc.code} value={acc.code}>
+                          {acc.range} {acc.label}
                         </option>
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      {t.personNameLabel}
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={140}
-                      value={personName}
-                      onChange={(e) => setPersonName(e.target.value)}
-                      placeholder={t.donorPlaceholder}
-                      className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
-                    />
-                  </div>
+
+                  {modalType === 'income' && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {t.memberOptionalLabel}
+                        </label>
+                        <select
+                          value={memberId}
+                          onChange={(e) => handleMemberSelect(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                        >
+                          <option value="">—</option>
+                          {sortedMembers.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525B68] mb-1">
+                          {t.personNameLabel}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={140}
+                          value={personName}
+                          onChange={(e) => setPersonName(e.target.value)}
+                          placeholder={t.donorPlaceholder}
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                        />
+                      </div>
+                    </>
+                  )}
                 </>
               )}
 

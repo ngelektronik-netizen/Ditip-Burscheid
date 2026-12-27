@@ -1,0 +1,131 @@
+import {
+  type CashTransaction,
+  type Member,
+  type MemberYearPayment,
+  MONTH_KEYS,
+} from '../types';
+
+export const AUTO_DUES_PREFIX = 'auto_dues_';
+export const KASSE_TAG = '[KASSE]';
+export const FINANZ_TAG = '[FINANZ]';
+
+export type LedgerScope = 'kasse' | 'finanz';
+
+export function isSyntheticDuesTx(tx: CashTransaction): boolean {
+  return tx.id.startsWith(AUTO_DUES_PREFIX);
+}
+
+/**
+ * Stamps internal ledger origin tag into `notes` so Finanzamt/Steuererklärung
+ * includes everything created under Finanz while excluding entries created in Kasse.
+ */
+export function tagNotesWithLedger(notes: string, scope: LedgerScope): string {
+  const clean = stripLedgerTag(notes);
+  const tag = scope === 'finanz' ? FINANZ_TAG : KASSE_TAG;
+  return clean ? `${clean} ${tag}` : tag;
+}
+
+export function stripLedgerTag(notes?: string | null): string {
+  if (!notes) return '';
+  return notes
+    .replace(/\[KASSE\]/gi, '')
+    .replace(/\[FINANZ\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function getTxLedgerScope(tx: CashTransaction): LedgerScope | null {
+  const n = tx.notes || '';
+  if (n.includes(KASSE_TAG)) return 'kasse';
+  if (n.includes(FINANZ_TAG)) return 'finanz';
+  return null;
+}
+
+/**
+ * Determines whether a transaction belongs in Finanzamt / Steuererklärung:
+ * - Any entry created in the `Finanz` page (tagged `[FINANZ]`) -> INCLUDED.
+ * - Any auto-included member dues entry from `Üye Aidat Takibi` -> INCLUDED.
+ * - Any entry created in the `Kasse` page (tagged `[KASSE]`) -> EXCLUDED.
+ * - Legacy untagged entries -> included unless they are Teehaus/Çay Ocağı.
+ */
+export function isIncludedInFinanzamt(tx: CashTransaction): boolean {
+  if (isSyntheticDuesTx(tx)) return true;
+  const scope = getTxLedgerScope(tx);
+  if (scope === 'kasse') return false;
+  if (scope === 'finanz') return true;
+  return tx.category !== 'tea_house' && tx.category !== 'canteen_expense';
+}
+
+/**
+ * Combines ledger CashTransactions with paid monthly member dues recorded in
+ * `memberPayments` (Üye Aidat Takibi) for the target fiscal year, preventing
+ * double counting if a real CashTransaction already exists for that member+month.
+ */
+export function buildUnifiedYearTransactions(
+  year: number,
+  transactions: CashTransaction[],
+  members: Member[],
+  yearPayments: Record<string, MemberYearPayment>,
+): CashTransaction[] {
+  const realYearTxs = transactions.filter((tx) => tx.year === year);
+
+  const coveredById = new Set<string>();
+  const coveredByName = new Set<string>();
+
+  for (const tx of realYearTxs) {
+    if (
+      tx.type === 'income' &&
+      (tx.category === 'contribution_cash' || tx.category === 'contribution_bank')
+    ) {
+      if (tx.memberId) {
+        coveredById.add(`${tx.memberId}_${tx.month}`);
+      }
+      const normName = (tx.personName || '').trim().toLocaleLowerCase('tr');
+      if (normName) {
+        coveredByName.add(`${normName}_${tx.month}`);
+      }
+    }
+  }
+
+  const synthetic: CashTransaction[] = [];
+
+  for (const member of members) {
+    const fee = Number(member.monthlyFee || 0);
+    if (!Number.isFinite(fee) || fee <= 0) continue;
+
+    const pay = yearPayments[member.id];
+    if (!pay || (pay.year && pay.year !== year)) continue;
+
+    const normName = member.fullName.trim().toLocaleLowerCase('tr');
+
+    MONTH_KEYS.forEach((mk, idx) => {
+      if (!pay.months?.[mk]) return;
+      const mNum = idx + 1;
+
+      if (coveredById.has(`${member.id}_${mNum}`)) return;
+      if (normName && coveredByName.has(`${normName}_${mNum}`)) return;
+
+      const isBank = member.paymentMethod === 'bank';
+      synthetic.push({
+        id: `${AUTO_DUES_PREFIX}${member.id}_${year}_${mk}`,
+        type: 'income',
+        category: isBank ? 'contribution_bank' : 'contribution_cash',
+        date: `${year}-${mk}-01`,
+        year,
+        month: mNum,
+        amount: Math.round(fee * 100) / 100,
+        paymentMethod: isBank ? 'bank' : 'cash',
+        description: `Mitgliedsbeitrag / Aidat (${mk}/${year})`,
+        personName: member.fullName,
+        memberId: member.id,
+        notes: member.memberNo
+          ? `ID: ${member.memberNo} · Üye Aidat Takibi`
+          : 'Üye Aidat Takibi',
+        accountCode: '2000',
+        createdBy: 'system',
+      });
+    });
+  }
+
+  return [...realYearTxs, ...synthetic].sort((a, b) => b.date.localeCompare(a.date));
+}

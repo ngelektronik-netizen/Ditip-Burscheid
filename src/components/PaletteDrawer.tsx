@@ -8,12 +8,16 @@ import {
   Palette,
   RotateCcw,
   Save,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
+  type AppElementThemeMap,
   type AppThemeMap,
   type AreaStyleConfig,
+  type PickedElementTarget,
   resolveAreaConfig,
+  resolveElementConfig,
   THEME_SWATCHES,
   type ThemeAreaKey,
 } from '../lib/theme';
@@ -25,12 +29,19 @@ interface PaletteDrawerProps {
   pageTitle: string;
   selectedArea: ThemeAreaKey;
   onSelectArea: (area: ThemeAreaKey) => void;
+  selectedElement?: PickedElementTarget | null;
+  onClearElement?: () => void;
   pickMode: boolean;
   onTogglePickMode: () => void;
   themeMap: AppThemeMap;
+  elementThemeMap?: AppElementThemeMap;
   canPersistCloud: boolean;
   onChangeArea: (page: NavTab, area: ThemeAreaKey, patch: Partial<AreaStyleConfig>) => void;
+  onChangeElement?: (page: NavTab, elementKey: string, patch: Partial<AreaStyleConfig>) => void;
+  onResetElement?: (page: NavTab, elementKey: string) => void;
   onResetPage: (page: NavTab) => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
   onSaveTheme: () => Promise<void>;
   onClose: () => void;
 }
@@ -206,12 +217,19 @@ export function PaletteDrawer({
   pageTitle,
   selectedArea,
   onSelectArea,
+  selectedElement = null,
+  onClearElement,
   pickMode,
   onTogglePickMode,
   themeMap,
+  elementThemeMap = {},
   canPersistCloud,
   onChangeArea,
+  onChangeElement,
+  onResetElement,
   onResetPage,
+  canUndo = false,
+  onUndo,
   onSaveTheme,
   onClose,
 }: PaletteDrawerProps) {
@@ -299,7 +317,18 @@ export function PaletteDrawer({
 
   const labels = AREA_LABELS[lang];
   const tx = TEXTS[lang];
-  const cfg = resolveAreaConfig(themeMap, pageKey, selectedArea);
+  const isElementMode = Boolean(selectedElement && onChangeElement);
+  const cfg = isElementMode && selectedElement
+    ? resolveElementConfig(elementThemeMap, pageKey, selectedElement.key, selectedElement.fallbackArea)
+    : resolveAreaConfig(themeMap, pageKey, selectedArea);
+  const activeTargetLabel = isElementMode && selectedElement ? selectedElement.label : labels[selectedArea];
+  const applyPatch = (patch: Partial<AreaStyleConfig>) => {
+    if (isElementMode && selectedElement && onChangeElement) {
+      onChangeElement(pageKey, selectedElement.key, patch);
+    } else {
+      onChangeArea(pageKey, selectedArea, patch);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -337,7 +366,7 @@ export function PaletteDrawer({
           <div className="min-w-0">
             <h3 className="text-xs font-semibold text-[#14181F] truncate">{tx.title}</h3>
             <p className="text-[11px] text-[#525B68] truncate">
-              {pageTitle} · {labels[selectedArea]}
+              {pageTitle} · {activeTargetLabel}
             </p>
           </div>
         </div>
@@ -391,6 +420,26 @@ export function PaletteDrawer({
               </p>
             )}
 
+            {isElementMode && selectedElement && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] text-[#0B2D59]">
+                <div className="min-w-0">
+                  <span className="font-bold block">
+                    {lang === 'de' ? 'Ausgewähltes Element' : 'Seçili Öğe (Tekil)'}
+                  </span>
+                  <span className="truncate block opacity-90">{selectedElement.label}</span>
+                </div>
+                {onClearElement && (
+                  <button
+                    type="button"
+                    onClick={onClearElement}
+                    className="px-2 py-1 text-[10px] font-semibold bg-white border border-[#93C5FD] rounded-lg hover:bg-[#DBEAFE] cursor-pointer shrink-0"
+                  >
+                    {lang === 'de' ? 'Lösen' : 'Bırak'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Select Area */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#525B68]">{tx.selectArea}</label>
@@ -399,9 +448,12 @@ export function PaletteDrawer({
                   <button
                     key={area}
                     type="button"
-                    onClick={() => onSelectArea(area)}
+                    onClick={() => {
+                      onClearElement?.();
+                      onSelectArea(area);
+                    }}
                     className={`px-2 py-1.5 text-[11px] font-medium rounded-xl border text-start transition-colors cursor-pointer ${
-                      selectedArea === area
+                      !isElementMode && selectedArea === area
                         ? 'bg-[#14181F] text-white border-[#14181F]'
                         : 'bg-[#F8F9FA] text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
                     }`}
@@ -429,7 +481,7 @@ export function PaletteDrawer({
                 borderStyle: cfg.borderWidth > 0 ? 'solid' : 'none',
               }}
             >
-              {tx.preview} · {labels[selectedArea]}
+              {tx.preview} · {activeTargetLabel}
             </div>
 
             {/* Background Color */}
@@ -439,7 +491,7 @@ export function PaletteDrawer({
                 <input
                   type="color"
                   value={cfg.bgColor}
-                  onChange={(e) => onChangeArea(pageKey, selectedArea, { bgColor: e.target.value })}
+                  onChange={(e) => applyPatch({ bgColor: e.target.value })}
                   className="w-8 h-6 rounded-md border border-[#E2E5E9] cursor-pointer"
                 />
               </div>
@@ -448,7 +500,7 @@ export function PaletteDrawer({
                   <button
                     key={`bg-${sw}`}
                     type="button"
-                    onClick={() => onChangeArea(pageKey, selectedArea, { bgColor: sw })}
+                    onClick={() => applyPatch({ bgColor: sw })}
                     style={{ backgroundColor: sw }}
                     className={`w-full aspect-square rounded-md border cursor-pointer ${
                       cfg.bgColor.toLowerCase() === sw.toLowerCase()
@@ -475,9 +527,7 @@ export function PaletteDrawer({
                 max={100}
                 step={5}
                 value={cfg.bgOpacity}
-                onChange={(e) =>
-                  onChangeArea(pageKey, selectedArea, { bgOpacity: Number(e.target.value) })
-                }
+                onChange={(e) => applyPatch({ bgOpacity: Number(e.target.value) })}
                 className="w-full accent-[#E3010B] cursor-pointer"
               />
             </div>
@@ -489,7 +539,7 @@ export function PaletteDrawer({
                 <input
                   type="color"
                   value={cfg.textColor}
-                  onChange={(e) => onChangeArea(pageKey, selectedArea, { textColor: e.target.value })}
+                  onChange={(e) => applyPatch({ textColor: e.target.value })}
                   className="w-8 h-6 rounded-md border border-[#E2E5E9] cursor-pointer"
                 />
               </div>
@@ -498,7 +548,7 @@ export function PaletteDrawer({
                   <button
                     key={`txt-${sw}`}
                     type="button"
-                    onClick={() => onChangeArea(pageKey, selectedArea, { textColor: sw })}
+                    onClick={() => applyPatch({ textColor: sw })}
                     style={{ backgroundColor: sw }}
                     className={`w-6 h-6 rounded-md border cursor-pointer ${
                       cfg.textColor.toLowerCase() === sw.toLowerCase()
@@ -517,9 +567,7 @@ export function PaletteDrawer({
                 <input
                   type="color"
                   value={cfg.borderColor}
-                  onChange={(e) =>
-                    onChangeArea(pageKey, selectedArea, { borderColor: e.target.value })
-                  }
+                  onChange={(e) => applyPatch({ borderColor: e.target.value })}
                   className="w-8 h-6 rounded-md border border-[#E2E5E9] cursor-pointer"
                 />
               </div>
@@ -537,9 +585,7 @@ export function PaletteDrawer({
                   max={8}
                   step={1}
                   value={cfg.borderWidth}
-                  onChange={(e) =>
-                    onChangeArea(pageKey, selectedArea, { borderWidth: Number(e.target.value) })
-                  }
+                  onChange={(e) => applyPatch({ borderWidth: Number(e.target.value) })}
                   className="w-full accent-[#E3010B] cursor-pointer"
                 />
               </div>
@@ -552,20 +598,41 @@ export function PaletteDrawer({
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
-            <button
-              type="button"
-              onClick={() => onResetPage(pageKey)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#525B68] bg-white border border-[#E2E5E9] rounded-xl hover:text-[#14181F] cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              {tx.resetPage}
-            </button>
+          <div className="flex items-center justify-between gap-1.5 px-3 py-2.5 border-t border-[#E2E5E9] bg-[#F8F9FA]">
+            <div className="flex items-center gap-1.5">
+              {onUndo && (
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  title={lang === 'de' ? 'Rückgängig' : lang === 'ar' ? 'تراجع' : 'Geri Al (Rückgängig)'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0B2D59] bg-white border border-[#0B2D59]/30 rounded-xl hover:bg-[#EFF6FF] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'de' ? 'Rückgängig' : lang === 'ar' ? 'تراجع' : 'Geri Al'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isElementMode && selectedElement && onResetElement) {
+                    onResetElement(pageKey, selectedElement.key);
+                  } else {
+                    onResetPage(pageKey);
+                  }
+                }}
+                title={tx.resetPage}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#525B68] bg-white border border-[#E2E5E9] rounded-xl hover:text-[#14181F] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{tx.resetPage}</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={handleSave}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer shrink-0"
             >
               <Save className="w-3.5 h-3.5" />
               {saving ? tx.saving : tx.save}

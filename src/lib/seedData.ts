@@ -13,9 +13,9 @@ export const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
   phone: '02174 63646',
   publicEmail: 'info@ditib-burscheid.de',
   openingHours: 'Her gün / Täglich: 05:30 – 22:00 · Cuma / Freitag: 12:00 – 15:00',
-  iban: 'DE00 0000 0000 0000 0000 00',
-  bic: 'WELADED1LEV',
-  bankName: 'Sparkasse Leverkusen',
+  iban: 'DE70 3705 0299 1381 1004 79',
+  bic: 'COKSDE33XXX',
+  bankName: 'Kreissparkasse Köln/Bonn',
   funeralFundNote:
     'DITIB Cenaze Yardımlaşma Fonu (ZSU) başvuruları ve danışmanlık hizmetleri için dernek yönetimiyle doğrudan iletişime geçebilirsiniz.',
   prayerCity: 'Burscheid (NRW)',
@@ -32,16 +32,16 @@ export const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
 };
 
 export const DEFAULT_PRIVATE_CONFIG: PrivateConfig = {
-  steuernummer: '',
-  finanzamt: 'Finanzamt Leverkusen',
-  vereinsregister: 'VR —',
-  amtsgericht: 'Amtsgericht Köln',
-  freistellungDatum: '',
-  freistellungZeitraum: '2024 – 2026',
-  beguenstigterZweck: 'Förderung der Religion sowie mildtätiger und kultureller Zwecke',
+  steuernummer: '230 – 5724/2226',
+  finanzamt: 'Finanzamts AG Leverkusen',
+  vereinsregister: 'Reg Nr. 1231',
+  amtsgericht: 'Amtsgericht Leverkusen',
+  freistellungDatum: '30.04.2026',
+  freistellungZeitraum: '2022-2024',
+  beguenstigterZweck: 'Förderung Religiöser Zwecke',
   satzungDatum: '',
-  vorsitzenderName: '',
-  kassiererName: '',
+  vorsitzenderName: 'Yasar Akbas',
+  kassiererName: 'Murat Türksoy',
   imamName: '',
 };
 

@@ -42,10 +42,11 @@ export function normalizeSortKey(fullName: string): string {
     .slice(0, 140);
 }
 
-export type MemberGender = 'E' | 'K';
+export type MemberGender = 'E' | 'K' | 'C';
 
 export function inferMemberGenderFromNo(raw?: string): MemberGender {
   const s = (raw || '').trim().toUpperCase();
+  if (s.startsWith('C')) return 'C';
   if (s.startsWith('K') || s.startsWith('W') || s.startsWith('F')) return 'K';
   return 'E';
 }
@@ -54,10 +55,12 @@ export function extractNumericMemberNo(raw?: string, prefix?: MemberGender): num
   if (!raw) return 0;
   const trimmed = String(raw).trim().toUpperCase();
   if (prefix) {
+    const startsC = trimmed.startsWith('C');
     const startsK = trimmed.startsWith('K') || trimmed.startsWith('W') || trimmed.startsWith('F');
     const startsE = trimmed.startsWith('E') || trimmed.startsWith('M');
+    if (prefix === 'C' && !startsC) return 0;
     if (prefix === 'K' && !startsK) return 0;
-    if (prefix === 'E' && startsK) return 0;
+    if (prefix === 'E' && (startsK || startsC)) return 0;
     if (prefix === 'E' && !startsE && /^\d+$/.test(trimmed)) {
       const num = parseInt(trimmed, 10);
       return Number.isFinite(num) && num > 0 ? num : 0;
@@ -84,6 +87,33 @@ export function getNextMemberNumber(
     if (n > max) max = n;
   }
   return max + 1;
+}
+
+export function calculateAge(birthDate?: string): number | null {
+  if (!birthDate) return null;
+  const s = birthDate.trim();
+  let y = 0;
+  let mo = 1;
+  let d = 1;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const parts = s.split('-');
+    y = Number(parts[0]);
+    mo = Number(parts[1]);
+    d = Number(parts[2]);
+  } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(s)) {
+    const parts = s.split('.');
+    d = Number(parts[0]);
+    mo = Number(parts[1]);
+    y = Number(parts[2]);
+  } else {
+    return null;
+  }
+  if (!y || y < 1900 || y > 2100) return null;
+  const now = new Date();
+  let age = now.getFullYear() - y;
+  const mDiff = now.getMonth() + 1 - mo;
+  if (mDiff < 0 || (mDiff === 0 && now.getDate() < d)) age -= 1;
+  return age >= 0 && age <= 130 ? age : null;
 }
 
 export function countPaidMonths(payment?: MemberYearPayment): number {

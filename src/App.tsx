@@ -65,10 +65,17 @@ import {
   SAMPLE_PUBLIC_EVENTS,
 } from './lib/seedData';
 import {
+  type AppElementThemeMap,
   type AppThemeMap,
   type AreaStyleConfig,
+  buildAreaCssDecls,
+  elementKeyToCssSelector,
   getAreaInlineStyle,
+  loadLocalElementTheme,
   loadLocalTheme,
+  type PickedElementTarget,
+  resolvePickedElementTarget,
+  saveLocalElementTheme,
   saveLocalTheme,
   type ThemeAreaKey,
 } from './lib/theme';
@@ -76,6 +83,7 @@ import { AccessControlPage } from './pages/AccessControlPage';
 import {
   COMMITTEES_STORAGE_KEY,
   CommitteesPage,
+  ensureBranchBoardsPresent,
   loadCommittees,
 } from './pages/CommitteesPage';
 import {
@@ -83,11 +91,13 @@ import {
   loadGalleryPhotos,
 } from './pages/GalleryPage';
 import {
+  DEFAULT_COMMITTEE_ORDER,
   DEFAULT_HOME_SUB_ORDER,
   DEFAULT_KASSE_SUB_ORDER,
   DEFAULT_MEMBERS_SUB_ORDER,
   loadLayoutOrder,
   mergeOrderWithDefaults,
+  mergeTabOrderWithDefaults,
   saveLayoutOrder,
   type LayoutOrderConfig,
 } from './lib/order';
@@ -101,6 +111,8 @@ import { HomePage, type HomeHeroMedia } from './pages/HomePage';
 import { KassePage } from './pages/KassePage';
 import { MembersPage } from './pages/MembersPage';
 import { RevisionsPage } from './pages/RevisionsPage';
+import { WomenBranchPage } from './pages/WomenBranchPage';
+import { YouthBranchPage } from './pages/YouthBranchPage';
 import type {
   AccessRequest,
   AdminUserRecord,
@@ -199,8 +211,10 @@ export default function App() {
     return base;
   });
   const themeSaveTimerRef = useRef<number | null>(null);
+  const elementThemeSaveTimerRef = useRef<number | null>(null);
   const heroSaveTimerRef = useRef<number | null>(null);
   const localThemeDirtyUntilRef = useRef(0);
+  const localElementThemeDirtyUntilRef = useRef(0);
   const localHeroDirtyUntilRef = useRef(0);
   const hasCloudAnnouncementsRef = useRef(false);
   const hasCloudEventsRef = useRef(false);
@@ -233,10 +247,19 @@ export default function App() {
   }, []);
   const [taxPreselectMemberId, setTaxPreselectMemberId] = useState<string | null>(null);
 
-  // Per-page Color Palette theme map & interactive click-to-pick mode
+  // Per-page & per-element Color Palette theme maps & interactive click-to-pick mode
   const [themeMap, setThemeMap] = useState<AppThemeMap>(() => loadLocalTheme());
+  const [elementThemeMap, setElementThemeMap] = useState<AppElementThemeMap>(() =>
+    loadLocalElementTheme(),
+  );
+  const themeMapRef = useRef<AppThemeMap>(themeMap);
+  const elementThemeMapRef = useRef<AppElementThemeMap>(elementThemeMap);
+  themeMapRef.current = themeMap;
+  elementThemeMapRef.current = elementThemeMap;
   const [palettePage, setPalettePage] = useState<NavTab | null>(null);
   const [paletteSelectedArea, setPaletteSelectedArea] = useState<ThemeAreaKey>('tab');
+  const [paletteSelectedElement, setPaletteSelectedElement] =
+    useState<PickedElementTarget | null>(null);
   const [palettePickMode, setPalettePickMode] = useState(false);
 
   // Auth & RBAC state
@@ -313,6 +336,10 @@ export default function App() {
     }
     return {};
   });
+  const themeHistoryRef = useRef<Array<{ theme: AppThemeMap; elements: AppElementThemeMap }>>([]);
+  const [themeUndoCount, setThemeUndoCount] = useState(0);
+  const subTabColorHistoryRef = useRef<Array<Record<string, string>>>([]);
+  const [subTabColorUndoCount, setSubTabColorUndoCount] = useState(0);
 
   // Layout ordering, Revisions, and Granular per-user permissions
   const [layoutOrder, setLayoutOrder] = useState<LayoutOrderConfig>(() => loadLayoutOrder());
@@ -338,6 +365,7 @@ export default function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const currentRoleRef = useRef<AppRole>(currentRole);
+  const claimedAdminUidRef = useRef<string>('');
   const layoutOrderRef = useRef<LayoutOrderConfig>(layoutOrder);
   const yearsRef = useRef<number[]>(years);
   const committeesRef = useRef<CommitteeMember[]>(committees);
@@ -365,6 +393,8 @@ export default function App() {
         page === 'board' ||
         page === 'qibla' ||
         page === 'vorstand' ||
+        page === 'women' ||
+        page === 'youth' ||
         page === 'gallery' ||
         page === 'association'
       ) {
@@ -373,6 +403,10 @@ export default function App() {
       if (page === 'profile') return Boolean(user);
       if (page === 'revisions') return isSuperAdmin || isDesignatedApprover;
       if (page === 'access') return isSuperAdmin || isDesignatedApprover;
+      if (page === 'kasse' || page === 'finanz' || page === 'reports') {
+        if (isStaff) return true;
+        return Boolean(myCustomPerm?.pages?.[page === 'finanz' ? 'kasse' : page]?.view);
+      }
       if (myCustomPerm?.pages?.[page as PermissionPage]?.view) return true;
       if (isStaff) {
         return true;
@@ -395,6 +429,8 @@ export default function App() {
         page === 'home' ||
         page === 'board' ||
         page === 'vorstand' ||
+        page === 'women' ||
+        page === 'youth' ||
         page === 'gallery' ||
         page === 'members' ||
         page === 'association'
@@ -505,6 +541,7 @@ export default function App() {
           uid: (rec.uid || '').slice(0, 128),
           displayName: (rec.displayName || '').slice(0, 120),
           canApproveLogins: Boolean(rec.canApproveLogins),
+          staffRole: rec.staffRole || '',
           pages: rec.pages || {},
           updatedAt: serverTimestamp(),
         }).catch(() => {});
@@ -634,7 +671,7 @@ export default function App() {
           homeSubOrder: layoutOrderRef.current.homeSubOrder,
           membersSubOrder: layoutOrderRef.current.membersSubOrder,
           kasseSubOrder: mergeOrderWithDefaults(s.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
-          committeeOrder: s.committeeOrder,
+          committeeOrder: mergeOrderWithDefaults(s.committeeOrder, DEFAULT_COMMITTEE_ORDER),
         };
         setLayoutOrder(restoredOrder);
         saveLayoutOrder(restoredOrder);
@@ -820,18 +857,61 @@ export default function App() {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
 
-  // Body class & Esc shortcut for click-to-pick Palette Mode
+  // Body class, live hover highlight & Esc shortcut for click-to-pick Palette Mode
   useEffect(() => {
     document.body.classList.toggle('palette-pick-mode', palettePickMode);
     if (!palettePickMode) return;
+    let hoveredEl: HTMLElement | null = null;
+    const clearHover = () => {
+      if (hoveredEl) {
+        hoveredEl.removeAttribute('data-palette-hover');
+        hoveredEl = null;
+      }
+    };
+    const onPointerOver = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.closest('[data-palette-drawer]')) {
+        clearHover();
+        return;
+      }
+      const root = target.closest('[data-sheet-page]') as HTMLElement | null;
+      if (!root) {
+        clearHover();
+        return;
+      }
+      const picked = resolvePickedElementTarget(target, root);
+      const pageAttr = root.getAttribute('data-sheet-page') as NavTab | null;
+      let nextEl: HTMLElement | null = null;
+      if (picked && pageAttr) {
+        try {
+          const fullSel = elementKeyToCssSelector(pageAttr, picked.key);
+          const innerSel = fullSel.replace(`[data-sheet-page="${pageAttr}"] `, '');
+          nextEl = root.querySelector(innerSel) as HTMLElement | null;
+        } catch {
+          nextEl = null;
+        }
+      }
+      if (nextEl !== hoveredEl) {
+        clearHover();
+        if (nextEl) {
+          hoveredEl = nextEl;
+          nextEl.setAttribute('data-palette-hover', 'true');
+        }
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPalettePickMode(false);
       }
     };
     window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerover', onPointerOver, true);
+    document.addEventListener('pointerleave', clearHover, true);
     return () => {
+      clearHover();
       window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerover', onPointerOver, true);
+      document.removeEventListener('pointerleave', clearHover, true);
       document.body.classList.remove('palette-pick-mode');
     };
   }, [palettePickMode]);
@@ -941,12 +1021,22 @@ export default function App() {
     }
 
     try {
-      const thSnap = await getDoc(doc(db, 'themeConfig', 'main'));
+      const [thSnap, elSnap] = await Promise.all([
+        getDoc(doc(db, 'themeConfig', 'main')),
+        getDoc(doc(db, 'themeConfig', 'elements')),
+      ]);
       if (thSnap.exists()) {
         const pages = (thSnap.data() as { pages?: AppThemeMap }).pages;
         if (pages && typeof pages === 'object') {
           setThemeMap(pages);
           saveLocalTheme(pages);
+        }
+      }
+      if (elSnap.exists()) {
+        const pages = (elSnap.data() as { pages?: AppElementThemeMap }).pages;
+        if (pages && typeof pages === 'object') {
+          setElementThemeMap(pages);
+          saveLocalElementTheme(pages);
         }
       }
     } catch {
@@ -1136,6 +1226,27 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
+        doc(db, 'themeConfig', 'elements'),
+        (snap) => {
+          if (!snap.exists()) return;
+          if (
+            Date.now() < localElementThemeDirtyUntilRef.current ||
+            snap.metadata.hasPendingWrites
+          ) {
+            return;
+          }
+          const pages = (snap.data() as { pages?: AppElementThemeMap }).pages;
+          if (pages && typeof pages === 'object') {
+            setElementThemeMap(pages);
+            saveLocalElementTheme(pages);
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
         doc(db, 'themeConfig', 'subtabs'),
         (snap) => {
           if (!snap.exists()) return;
@@ -1161,15 +1272,12 @@ export default function App() {
           if (!snap.exists()) return;
           const d = snap.data() as Partial<LayoutOrderConfig> & { years?: number[] };
           if (Array.isArray(d.tabOrder) && Array.isArray(d.kasseSubOrder) && Array.isArray(d.committeeOrder)) {
-            const allowedTop: NavTab[] = ['home', 'vorstand', 'members', 'kasse', 'revisions', 'access'];
-            const filteredTabs = d.tabOrder.filter((k): k is NavTab => allowedTop.includes(k));
-            const missingTop = allowedTop.filter((k) => !filteredTabs.includes(k));
             const nextOrder: LayoutOrderConfig = {
-              tabOrder: [...filteredTabs, ...missingTop],
+              tabOrder: mergeTabOrderWithDefaults(d.tabOrder),
               homeSubOrder: mergeOrderWithDefaults(d.homeSubOrder, DEFAULT_HOME_SUB_ORDER),
               membersSubOrder: mergeOrderWithDefaults(d.membersSubOrder, DEFAULT_MEMBERS_SUB_ORDER),
               kasseSubOrder: mergeOrderWithDefaults(d.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
-              committeeOrder: d.committeeOrder,
+              committeeOrder: mergeOrderWithDefaults(d.committeeOrder, DEFAULT_COMMITTEE_ORDER),
             };
             setLayoutOrder(nextOrder);
             saveLayoutOrder(nextOrder);
@@ -1266,7 +1374,7 @@ export default function App() {
       onSnapshot(
         query(
           collection(db, 'committees'),
-          where('group', 'in', ['board', 'audit', 'advisory']),
+          where('group', 'in', ['board', 'audit', 'advisory', 'women_board', 'youth_board']),
           limit(100),
         ),
         (snap) => {
@@ -1291,9 +1399,10 @@ export default function App() {
               })
               .sort((a, b) => a.sortIndex - b.sortIndex)
               .map((x) => x.item);
-            setCommittees(list);
+            const mergedList = ensureBranchBoardsPresent(list, lang);
+            setCommittees(mergedList);
             try {
-              localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(list));
+              localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(mergedList));
             } catch {
               // ignore
             }
@@ -1420,15 +1529,26 @@ export default function App() {
             uid?: string;
             displayName?: string;
             canApproveLogins?: boolean;
+            staffRole?: string;
             pages?: PagePermissionMap;
           };
           const emailKey = (data.email || '').trim().toLowerCase();
           if (!emailKey) return;
+          const sr = data.staffRole;
+          const validStaffRole =
+            sr === 'developer' || sr === 'admin' || sr === 'manager' || sr === 'treasurer'
+              ? sr
+              : sr === 'kassa'
+              ? 'treasurer'
+              : sr === 'board'
+              ? 'manager'
+              : undefined;
           next[emailKey] = {
             email: emailKey,
             uid: data.uid || undefined,
             displayName: data.displayName || undefined,
             canApproveLogins: Boolean(data.canApproveLogins),
+            staffRole: validStaffRole,
             pages: data.pages || {},
             updatedAt: new Date().toISOString(),
           };
@@ -1439,10 +1559,35 @@ export default function App() {
         } catch {
           // ignore
         }
+
+        // Auto-activate email-assigned staffRole on first verified login (NO manual Firebase UID needed!)
+        const myInvite = next[currentEmailLower];
+        if (
+          myInvite?.staffRole &&
+          !isOwnerAdminEmail(currentEmailLower) &&
+          currentRole !== myInvite.staffRole &&
+          claimedAdminUidRef.current !== currentUid
+        ) {
+          claimedAdminUidRef.current = currentUid;
+          void setDoc(doc(db, 'admins', currentUid), {
+            uid: currentUid,
+            email: currentEmailLower,
+            displayName: (myInvite.displayName || user?.displayName || currentEmailLower.split('@')[0]).slice(0, 120),
+            role: myInvite.staffRole,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+            .then(() => {
+              setCurrentRole(myInvite.staffRole!);
+            })
+            .catch(() => {
+              // If already created with same role or updated, ignore silently
+            });
+        }
       },
       () => {},
     );
-  }, [authReady, currentEmailLower, currentUid, currentVerified, isSuperAdmin]);
+  }, [authReady, currentEmailLower, currentRole, currentUid, currentVerified, isSuperAdmin, user?.displayName]);
 
   // Live real-time listeners for private data gated by exact role / approved pages
   const allowedPagesKey = (myAccessRequest?.allowedPages || []).slice().sort().join(',');
@@ -1652,40 +1797,124 @@ export default function App() {
     [isSuperAdmin],
   );
 
+  const scheduleElementThemeCloudSync = useCallback(
+    (nextElements: AppElementThemeMap) => {
+      localElementThemeDirtyUntilRef.current = Date.now() + 2500;
+      if (!auth.currentUser || !isSuperAdmin) return;
+      if (elementThemeSaveTimerRef.current) {
+        window.clearTimeout(elementThemeSaveTimerRef.current);
+      }
+      elementThemeSaveTimerRef.current = window.setTimeout(() => {
+        void setDoc(doc(db, 'themeConfig', 'elements'), {
+          pages: nextElements,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }, 900);
+    },
+    [isSuperAdmin],
+  );
+
+  const pushThemeHistory = () => {
+    themeHistoryRef.current = [
+      ...themeHistoryRef.current.slice(-29),
+      { theme: themeMapRef.current, elements: elementThemeMapRef.current },
+    ];
+    setThemeUndoCount(themeHistoryRef.current.length);
+  };
+
   const handleChangeThemeArea = (
     page: NavTab,
     area: ThemeAreaKey,
     patch: Partial<AreaStyleConfig>,
   ) => {
-    setThemeMap((prev) => {
-      const next: AppThemeMap = {
-        ...prev,
-        [page]: {
-          ...(prev[page] || {}),
-          [area]: {
-            ...(prev[page]?.[area] || {}),
-            ...patch,
-          },
+    pushThemeHistory();
+    const prev = themeMapRef.current;
+    const next: AppThemeMap = {
+      ...prev,
+      [page]: {
+        ...(prev[page] || {}),
+        [area]: {
+          ...(prev[page]?.[area] || {}),
+          ...patch,
         },
-      };
-      saveLocalTheme(next);
-      scheduleThemeCloudSync(next);
-      return next;
-    });
+      },
+    };
+    setThemeMap(next);
+    saveLocalTheme(next);
+    scheduleThemeCloudSync(next);
+  };
+
+  const handleChangeThemeElement = (
+    page: NavTab,
+    elementKey: string,
+    patch: Partial<AreaStyleConfig>,
+  ) => {
+    pushThemeHistory();
+    const prev = elementThemeMapRef.current;
+    const next: AppElementThemeMap = {
+      ...prev,
+      [page]: {
+        ...(prev[page] || {}),
+        [elementKey]: {
+          ...(prev[page]?.[elementKey] || {}),
+          ...patch,
+        },
+      },
+    };
+    setElementThemeMap(next);
+    saveLocalElementTheme(next);
+    scheduleElementThemeCloudSync(next);
+  };
+
+  const handleResetThemeElement = (page: NavTab, elementKey: string) => {
+    pushThemeHistory();
+    const prev = elementThemeMapRef.current;
+    const pageMap = { ...(prev[page] || {}) };
+    delete pageMap[elementKey];
+    const next: AppElementThemeMap = { ...prev };
+    if (Object.keys(pageMap).length === 0) {
+      delete next[page];
+    } else {
+      next[page] = pageMap;
+    }
+    setElementThemeMap(next);
+    saveLocalElementTheme(next);
+    scheduleElementThemeCloudSync(next);
   };
 
   const handleResetThemePage = (page: NavTab) => {
-    setThemeMap((prev) => {
-      const next = { ...prev };
-      delete next[page];
-      saveLocalTheme(next);
-      scheduleThemeCloudSync(next);
-      return next;
-    });
+    pushThemeHistory();
+    const nextTheme = { ...themeMapRef.current };
+    delete nextTheme[page];
+    setThemeMap(nextTheme);
+    saveLocalTheme(nextTheme);
+    scheduleThemeCloudSync(nextTheme);
+
+    const nextElements = { ...elementThemeMapRef.current };
+    delete nextElements[page];
+    setElementThemeMap(nextElements);
+    saveLocalElementTheme(nextElements);
+    scheduleElementThemeCloudSync(nextElements);
+    setPaletteSelectedElement(null);
+  };
+
+  const handleUndoTheme = () => {
+    const stack = themeHistoryRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    themeHistoryRef.current = stack.slice(0, -1);
+    setThemeUndoCount(themeHistoryRef.current.length);
+    setThemeMap(previous.theme);
+    saveLocalTheme(previous.theme);
+    scheduleThemeCloudSync(previous.theme);
+    setElementThemeMap(previous.elements);
+    saveLocalElementTheme(previous.elements);
+    scheduleElementThemeCloudSync(previous.elements);
   };
 
   const handleSaveThemeCloud = async () => {
     saveLocalTheme(themeMap);
+    saveLocalElementTheme(elementThemeMap);
     if (!isSuperAdmin) {
       showToast(
         lang === 'de'
@@ -1699,12 +1928,23 @@ export default function App() {
       window.clearTimeout(themeSaveTimerRef.current);
       themeSaveTimerRef.current = null;
     }
+    if (elementThemeSaveTimerRef.current) {
+      window.clearTimeout(elementThemeSaveTimerRef.current);
+      elementThemeSaveTimerRef.current = null;
+    }
     localThemeDirtyUntilRef.current = Date.now() + 2000;
+    localElementThemeDirtyUntilRef.current = Date.now() + 2000;
     try {
-      await setDoc(doc(db, 'themeConfig', 'main'), {
-        pages: themeMap,
-        updatedAt: serverTimestamp(),
-      });
+      await Promise.all([
+        setDoc(doc(db, 'themeConfig', 'main'), {
+          pages: themeMap,
+          updatedAt: serverTimestamp(),
+        }),
+        setDoc(doc(db, 'themeConfig', 'elements'), {
+          pages: elementThemeMap,
+          updatedAt: serverTimestamp(),
+        }),
+      ]);
       showToast(t.savedToast);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'themeConfig/main');
@@ -1970,7 +2210,6 @@ export default function App() {
       );
 
       setHasUnsavedChanges(false);
-      await loadPrivateData(year);
     } catch (err) {
       showToast(`${t.errorPrefix}: ${err instanceof Error ? err.message : ''}`, 'error');
     } finally {
@@ -2009,10 +2248,10 @@ export default function App() {
       return 'Telefonda Google giriş penceresi engellendi. Alttaki "Yönlendirme ile giriş yap" bağlantısını deneyin.';
     }
     if (msg.includes('operation-not-allowed')) {
-      return 'E-Posta/Parola girişi Firebase Console içinde henüz etkinleştirilmemiş (Authentication → Sign-in method → Email/Password → Enable).';
+      return 'E-Posta/Parola girişi Firebase Console içinde henüz etkinleştirilmemiş (Authentication → Sign-in method → Email/Password → Enable). O zamana kadar Google ile giriş yapabilirsiniz.';
     }
     if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
-      return 'E-posta veya parola hatalı.';
+      return 'E-posta veya parola hatalı. Bu hesap daha önce sadece Google ile açıldıysa "Parolamı unuttum?" üzerinden yeni bir parola belirleyebilir veya Google ile giriş yapabilirsiniz.';
     }
     if (msg.includes('email-already-in-use')) {
       return 'Bu e-posta adresi zaten kayıtlı. Giriş yapabilir veya "Parolamı unuttum" kullanabilirsiniz.';
@@ -2276,7 +2515,7 @@ export default function App() {
   ) => {
     if (!isSuperAdmin && !isDesignatedApprover) return;
     const ruleSafePages = allowedPages.filter((p) =>
-      ['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'].includes(p),
+      ['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'].includes(p),
     );
     try {
       if (isSuperAdmin) {
@@ -2327,7 +2566,6 @@ export default function App() {
         lang === 'de' ? 'Zugang freigegeben' : 'Giriş Onaylandı',
         `${req.displayName} (${req.username ? `@${req.username} · ` : ''}${req.email}) → ${grantedRole}`,
       );
-      await loadPrivateData(year);
       showToast(`${req.displayName} (${grantedRole}) onaylandı.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
@@ -2342,7 +2580,6 @@ export default function App() {
         allowedPages: [],
         updatedAt: serverTimestamp(),
       });
-      await loadPrivateData(year);
       showToast(`${req.displayName} reddedildi.`, 'info');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
@@ -2361,36 +2598,117 @@ export default function App() {
   };
 
   const handleSaveStaffAdmin = async (
-    uid: string,
     email: string,
     displayName: string,
     role: AdminUserRecord['role'],
+    explicitUid?: string,
   ) => {
     if (!isSuperAdmin) return;
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = (displayName || cleanEmail.split('@')[0]).trim().slice(0, 120);
+    const resolvedUid =
+      explicitUid?.trim() ||
+      accessRequests.find((r) => (r.email || '').trim().toLowerCase() === cleanEmail)?.uid ||
+      staffAdmins.find((a) => (a.email || '').trim().toLowerCase() === cleanEmail)?.uid ||
+      '';
+    const mappedStaffRole: 'developer' | 'admin' | 'manager' | 'treasurer' =
+      role === 'developer'
+        ? 'developer'
+        : role === 'admin'
+        ? 'admin'
+        : role === 'treasurer' || role === 'kassa'
+        ? 'treasurer'
+        : 'manager';
+
     try {
-      await setDoc(doc(db, 'admins', uid), {
-        uid,
-        email: email.toLowerCase(),
-        displayName,
-        role,
-        createdAt: serverTimestamp(),
+      // 1) Always persist email-keyed invite in userPermissions (works with ZERO Firebase UID!)
+      const existingPerm = customPermissions[cleanEmail];
+      const permDocId = toSafeDocId(cleanEmail, 'perm');
+      const nextPerm: CustomUserPermission = {
+        email: cleanEmail,
+        uid: resolvedUid || existingPerm?.uid || undefined,
+        displayName: cleanName,
+        canApproveLogins:
+          existingPerm?.canApproveLogins ||
+          mappedStaffRole === 'developer' ||
+          mappedStaffRole === 'admin',
+        staffRole: mappedStaffRole,
+        pages: existingPerm?.pages || {
+          home: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          board: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          qibla: { view: true, edit: false },
+          vorstand: { view: true, edit: mappedStaffRole === 'developer' || mappedStaffRole === 'admin' },
+          women: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          youth: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          gallery: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          members: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          kasse: { view: mappedStaffRole !== 'manager', edit: mappedStaffRole !== 'manager' },
+          reports: { view: mappedStaffRole !== 'manager', edit: mappedStaffRole !== 'manager' },
+          association: { view: true, edit: mappedStaffRole !== 'treasurer' },
+          profile: { view: true, edit: true },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      handleSaveCustomPermission(cleanEmail, nextPerm);
+      await setDoc(doc(db, 'userPermissions', permDocId), {
+        email: cleanEmail.slice(0, 180),
+        uid: (resolvedUid || '').slice(0, 128),
+        displayName: cleanName,
+        canApproveLogins: Boolean(nextPerm.canApproveLogins),
+        staffRole: mappedStaffRole,
+        pages: nextPerm.pages,
         updatedAt: serverTimestamp(),
       });
-      await loadPrivateData(year);
-      showToast(t.savedToast);
+
+      // 2) If user UID is already known (existing login/request), activate admins/{uid} immediately!
+      if (resolvedUid) {
+        await setDoc(doc(db, 'admins', resolvedUid), {
+          uid: resolvedUid,
+          email: cleanEmail,
+          displayName: cleanName,
+          role: mappedStaffRole,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      showToast(
+        resolvedUid
+          ? t.savedToast
+          : lang === 'de'
+          ? 'Rolle per E-Mail zugewiesen — aktiv beim nächsten Login.'
+          : 'Rol e-posta ile atandı — kişi giriş yapınca otomatik aktifleşecek.',
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${uid}`);
+      handleFirestoreError(err, OperationType.WRITE, `userPermissions/${cleanEmail}`);
     }
   };
 
-  const handleDeleteStaffAdmin = async (uid: string) => {
+  const handleDeleteStaffAdmin = async (uid: string, email?: string) => {
     if (!isSuperAdmin) return;
     try {
-      await deleteDoc(doc(db, 'admins', uid));
-      setStaffAdmins((prev) => prev.filter((a) => a.uid !== uid));
+      if (uid) {
+        await deleteDoc(doc(db, 'admins', uid));
+        setStaffAdmins((prev) => prev.filter((a) => a.uid !== uid));
+      }
+      const cleanEmail = (
+        email ||
+        staffAdmins.find((a) => a.uid === uid)?.email ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+      if (cleanEmail && customPermissions[cleanEmail]?.staffRole) {
+        const updatedPerm: CustomUserPermission = {
+          ...customPermissions[cleanEmail],
+          staffRole: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+        handleSaveCustomPermission(cleanEmail, updatedPerm);
+      }
       showToast(t.deletedToast, 'info');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `admins/${uid}`);
+      handleFirestoreError(err, OperationType.DELETE, uid ? `admins/${uid}` : `userPermissions/${email}`);
     }
   };
 
@@ -2484,7 +2802,6 @@ export default function App() {
           createdAt: serverTimestamp(),
         });
       }
-      await loadPublicData();
       setHasUnsavedChanges(true);
       recordRevision(
         editId ? 'Duyuru Güncellendi' : 'Duyuru Eklendi',
@@ -2575,7 +2892,6 @@ export default function App() {
         pinned: !item.pinned,
         updatedAt: serverTimestamp(),
       });
-      await loadPublicData();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `announcements/${item.id}`);
     }
@@ -2611,7 +2927,6 @@ export default function App() {
           createdAt: serverTimestamp(),
         });
       }
-      await loadPublicData();
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
     } catch (err) {
@@ -2662,7 +2977,6 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       }
-      await loadPublicData();
       showToast(t.savedToast);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'announcements');
@@ -2674,49 +2988,62 @@ export default function App() {
     data: Omit<Member, 'id' | 'sortKey' | 'createdBy' | 'createdAt' | 'updatedAt'>,
     photoDataUrl: string | null | undefined,
     editId?: string,
-  ) => {
-    if (!user || !isManagerOrAbove) return;
+  ): Promise<boolean> => {
+    if (!user || !isManagerOrAbove) {
+      showToast(
+        lang === 'de'
+          ? 'Keine Berechtigung zum Speichern von Mitgliedern.'
+          : 'Üye kaydetmek için yönetici girişi gereklidir.',
+        'error',
+      );
+      return false;
+    }
     const id = editId || makeSafeId('mem');
-    const sortKey = normalizeSortKey(data.fullName);
+    const cleanFullName = data.fullName.trim().slice(0, 140);
+    const sortKey = normalizeSortKey(cleanFullName) || cleanFullName.toLowerCase().slice(0, 140) || 'u';
+    const safeFee =
+      Number.isFinite(Number(data.monthlyFee)) && Number(data.monthlyFee) >= 0
+        ? Math.min(10000, Number(data.monthlyFee))
+        : 10;
 
     try {
       if (editId) {
         await updateDoc(doc(db, 'members', id), {
-          memberNo: data.memberNo || '',
-          fullName: data.fullName,
+          memberNo: (data.memberNo || '').trim().slice(0, 40),
+          fullName: cleanFullName,
           sortKey,
-          phone: data.phone || '',
-          address: data.address || '',
-          birthDate: data.birthDate || '',
-          email: data.email || '',
-          joinDate: data.joinDate || '',
+          phone: (data.phone || '').trim().slice(0, 60),
+          address: (data.address || '').trim().slice(0, 240),
+          birthDate: (data.birthDate || '').trim().slice(0, 20),
+          email: (data.email || '').trim().slice(0, 160),
+          joinDate: (data.joinDate || '').trim().slice(0, 20),
           status: data.status,
-          monthlyFee: data.monthlyFee,
+          monthlyFee: safeFee,
           paymentMethod: data.paymentMethod,
-          biography: data.biography || '',
+          biography: (data.biography || '').trim().slice(0, 2000),
           hasPhoto: Boolean(photoDataUrl),
           updatedAt: serverTimestamp(),
         });
       } else {
-        const trimmedNo = data.memberNo?.trim() || '';
+        const trimmedNo = (data.memberNo || '').trim().slice(0, 40);
         const genderPrefix = inferMemberGenderFromNo(trimmedNo);
         const autoMemberNo =
           trimmedNo && /\d/.test(trimmedNo)
-            ? trimmedNo.slice(0, 40)
+            ? trimmedNo
             : formatMemberNo(getNextMemberNumber(members, genderPrefix), genderPrefix);
         await setDoc(doc(db, 'members', id), {
           memberNo: autoMemberNo,
-          fullName: data.fullName,
+          fullName: cleanFullName,
           sortKey,
-          phone: data.phone || '',
-          address: data.address || '',
-          birthDate: data.birthDate || '',
-          email: data.email || '',
-          joinDate: data.joinDate || '',
+          phone: (data.phone || '').trim().slice(0, 60),
+          address: (data.address || '').trim().slice(0, 240),
+          birthDate: (data.birthDate || '').trim().slice(0, 20),
+          email: (data.email || '').trim().slice(0, 160),
+          joinDate: (data.joinDate || '').trim().slice(0, 20),
           status: data.status,
-          monthlyFee: data.monthlyFee,
+          monthlyFee: safeFee,
           paymentMethod: data.paymentMethod,
-          biography: data.biography || '',
+          biography: (data.biography || '').trim().slice(0, 2000),
           hasPhoto: Boolean(photoDataUrl),
           createdBy: user.uid,
           createdAt: serverTimestamp(),
@@ -2731,7 +3058,7 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
         setMemberPhotos((prev) => ({ ...prev, [id]: photoDataUrl }));
-      } else if (photoDataUrl === null) {
+      } else if (editId && photoDataUrl === null) {
         try {
           await deleteDoc(doc(db, 'memberPhotos', id));
         } catch {
@@ -2744,11 +3071,16 @@ export default function App() {
         });
       }
 
-      await loadPrivateData(year);
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
+      return true;
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `members/${id}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(
+        lang === 'de' ? `Fehler beim Speichern: ${msg.slice(0, 100)}` : `Üye kaydedilemedi: ${msg.slice(0, 100)}`,
+        'error',
+      );
+      return false;
     }
   };
 
@@ -2757,6 +3089,7 @@ export default function App() {
     try {
       let nextE = getNextMemberNumber(members, 'E');
       let nextK = getNextMemberNumber(members, 'K');
+      let nextC = getNextMemberNumber(members, 'C');
       const CHUNK = 400;
       for (let i = 0; i < rows.length; i += CHUNK) {
         const slice = rows.slice(i, i + CHUNK);
@@ -2769,7 +3102,7 @@ export default function App() {
           const assignedNo =
             trimmedNo && /\d/.test(trimmedNo)
               ? trimmedNo.slice(0, 40)
-              : formatMemberNo(gender === 'K' ? nextK++ : nextE++, gender);
+              : formatMemberNo(gender === 'K' ? nextK++ : gender === 'C' ? nextC++ : nextE++, gender);
           batch.set(doc(db, 'members', id), {
             memberNo: assignedNo,
             fullName: row.fullName.slice(0, 140),
@@ -2791,7 +3124,6 @@ export default function App() {
         }
         await batch.commit();
       }
-      await loadPrivateData(year);
       setHasUnsavedChanges(true);
       showToast(
         lang === 'de'
@@ -2819,9 +3151,10 @@ export default function App() {
     const updates: Array<{ id: string; nextNo: string }> = [];
     let nextE = 1;
     let nextK = 1;
+    let nextC = 1;
     for (const m of sorted) {
       const g = inferMemberGenderFromNo(m.memberNo);
-      const nextNo = formatMemberNo(g === 'K' ? nextK++ : nextE++, g);
+      const nextNo = formatMemberNo(g === 'K' ? nextK++ : g === 'C' ? nextC++ : nextE++, g);
       if ((m.memberNo || '').trim().toUpperCase() !== nextNo) {
         updates.push({ id: m.id, nextNo });
       }
@@ -2851,7 +3184,6 @@ export default function App() {
         }
         await batch.commit();
       }
-      await loadPrivateData(year);
       setHasUnsavedChanges(true);
       recordRevision(
         'Üye ID Düzenleme (E/K)',
@@ -2870,7 +3202,15 @@ export default function App() {
   };
 
   const handleDeleteMember = async (id: string) => {
-    if (!user || !isManagerOrAbove) return;
+    if (!user || !isManagerOrAbove) {
+      showToast(
+        lang === 'de'
+          ? 'Nur Vorstand / Admin darf Mitglieder löschen.'
+          : 'Üye silme yetkisi yalnızca Yönetici / Admin rollerindedir.',
+        'error',
+      );
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'members', id));
       try {
@@ -2878,11 +3218,72 @@ export default function App() {
       } catch {
         // optional
       }
+      if (isSuperAdmin) {
+        try {
+          await deleteDoc(doc(db, 'memberPayments', `${id}_${year}`));
+        } catch {
+          // optional
+        }
+      }
       setMembers((prev) => prev.filter((m) => m.id !== id));
+      setMemberPhotos((prev) => {
+        if (!(id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
+      setYearPayments((prev) => {
+        if (!(id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
       setHasUnsavedChanges(true);
       showToast(t.deletedToast, 'info');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `members/${id}`);
+    }
+  };
+
+  const handleSaveMemberMonths = async (
+    member: Member,
+    targetYear: number,
+    months: Partial<Record<MonthKey, boolean>>,
+  ) => {
+    if (!user || (!isManagerOrAbove && !isTreasurerOrAbove)) return;
+    const payId = `${member.id}_${targetYear}`;
+    const existingPay = yearPayments[member.id];
+    const cleanMonths: Partial<Record<MonthKey, boolean>> = {};
+    for (const mk of Object.keys(months) as MonthKey[]) {
+      cleanMonths[mk] = Boolean(months[mk]);
+    }
+    try {
+      if (existingPay) {
+        await updateDoc(doc(db, 'memberPayments', payId), {
+          months: cleanMonths,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'memberPayments', payId), {
+          memberId: member.id,
+          year: targetYear,
+          months: cleanMonths,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setYearPayments((prev) => ({
+        ...prev,
+        [member.id]: {
+          id: payId,
+          memberId: member.id,
+          year: targetYear,
+          months: cleanMonths,
+        },
+      }));
+      setHasUnsavedChanges(true);
+      showToast(t.savedToast);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `memberPayments/${payId}`);
     }
   };
 
@@ -2956,11 +3357,11 @@ export default function App() {
         memberId: data.memberId || '',
         notes: data.notes || '',
         receiptNo: data.receiptNo || '',
+        accountCode: data.accountCode || '',
         createdBy: user.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await loadPrivateData(year);
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
       return {
@@ -3049,7 +3450,6 @@ export default function App() {
         fileName,
       );
 
-      await loadPrivateData(year);
       setHasUnsavedChanges(true);
       showToast(`${t.receiptAttachedLabel} · PDF downloaded`);
     } catch (err) {
@@ -3069,6 +3469,8 @@ export default function App() {
   const handleChangeSubTabColor = useCallback(
     (key: string, color: string | null) => {
       setSubTabColors((prev) => {
+        subTabColorHistoryRef.current = [...subTabColorHistoryRef.current.slice(-29), prev];
+        setSubTabColorUndoCount(subTabColorHistoryRef.current.length);
         const next = { ...prev };
         if (color) next[key] = color;
         else delete next[key];
@@ -3088,6 +3490,26 @@ export default function App() {
     },
     [isSuperAdmin],
   );
+
+  const handleUndoSubTabColor = useCallback(() => {
+    const stack = subTabColorHistoryRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    subTabColorHistoryRef.current = stack.slice(0, -1);
+    setSubTabColorUndoCount(subTabColorHistoryRef.current.length);
+    setSubTabColors(previous);
+    try {
+      localStorage.setItem('ditib_subtab_colors_v1', JSON.stringify(previous));
+    } catch {
+      // ignore
+    }
+    if (isSuperAdmin) {
+      void setDoc(doc(db, 'themeConfig', 'subtabs'), {
+        pages: previous,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }, [isSuperAdmin]);
 
   const navigateTo = useCallback((tab: NavTab) => {
     if (tab === 'board') {
@@ -3130,7 +3552,7 @@ export default function App() {
   }, []);
 
   const excelTabs: ExcelTabItem[] = useMemo(() => {
-    const allowedTop: NavTab[] = ['home', 'vorstand', 'members', 'kasse', 'revisions', 'access'];
+    const allowedTop: NavTab[] = ['home', 'vorstand', 'women', 'youth', 'kasse', 'finanz', 'members', 'revisions', 'access'];
     const labelMap: Record<NavTab, ExcelTabItem> = {
       home: { key: 'home', label: t.navHome },
       board: { key: 'board', label: t.navBoard },
@@ -3142,6 +3564,14 @@ export default function App() {
         key: 'vorstand',
         label: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'الإدارة' : 'Yönetim',
       },
+      women: {
+        key: 'women',
+        label: lang === 'de' ? 'Frauenabteilung' : lang === 'ar' ? 'النساء' : 'Kadın Kolları',
+      },
+      youth: {
+        key: 'youth',
+        label: lang === 'de' ? 'Jugendabteilung' : lang === 'ar' ? 'الشباب' : 'Gençlik Kolları',
+      },
       gallery: {
         key: 'gallery',
         label: lang === 'de' ? 'Galerie' : lang === 'ar' ? 'المعرض' : 'Resim Galerisi',
@@ -3152,6 +3582,7 @@ export default function App() {
         locked: !canViewPage('members') && !user,
       },
       kasse: { key: 'kasse', label: t.navKasse, locked: !canViewPage('kasse') },
+      finanz: { key: 'finanz', label: 'Finanz', locked: !canViewPage('kasse') },
       reports: { key: 'reports', label: t.navReports, locked: !canViewPage('reports') },
       association: { key: 'association', label: t.navAssociation },
       profile: {
@@ -3164,18 +3595,23 @@ export default function App() {
       },
       access: {
         key: 'access',
-        label: lang === 'de' ? 'Rollen & Login' : lang === 'ar' ? 'الصلاحيات' : 'Roller & Onay',
+        label: (() => {
+          const base = lang === 'de' ? 'Rollen & Login' : lang === 'ar' ? 'الصلاحيات' : 'Roller & Onay';
+          const pendingCnt = accessRequests.filter((r) => r.status === 'pending').length;
+          return pendingCnt > 0 ? `${base} (${pendingCnt})` : base;
+        })(),
       },
     };
 
     const visibleKeys = layoutOrder.tabOrder.filter((k) => {
       if (!allowedTop.includes(k)) return false;
+      if (k === 'kasse' || k === 'finanz') return canViewPage('kasse') || canViewPage('reports');
       if (k === 'access') return isSuperAdmin || isDesignatedApprover;
       if (k === 'revisions') return isSuperAdmin || isDesignatedApprover;
       return true;
     });
     return visibleKeys.map((k) => labelMap[k]).filter(Boolean);
-  }, [canViewPage, isDesignatedApprover, isSuperAdmin, lang, layoutOrder.tabOrder, t, user]);
+  }, [accessRequests, canViewPage, isDesignatedApprover, isSuperAdmin, lang, layoutOrder.tabOrder, t, user]);
 
   const togglePalettePickMode = () => {
     setPalettePickMode((prev) => {
@@ -3195,21 +3631,26 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
 
-    let pickedArea: ThemeAreaKey = 'pageBg';
-    if (target.closest('button')) pickedArea = 'button';
-    else if (target.closest('table')) pickedArea = 'table';
-    else if (target.closest('h1')) pickedArea = 'header';
-    else if (target.closest('section, article')) pickedArea = 'card';
-
+    const picked = resolvePickedElementTarget(target, e.currentTarget);
     setPalettePage(activeTab);
-    setPaletteSelectedArea(pickedArea);
+    if (picked) {
+      setPaletteSelectedArea(picked.fallbackArea);
+      setPaletteSelectedElement(picked);
+    } else {
+      setPaletteSelectedArea('pageBg');
+      setPaletteSelectedElement(null);
+    }
   };
 
   const pageBgStyle = getAreaInlineStyle(themeMap, activeTab, 'pageBg');
 
   const renderContent = () => {
     const readOnlyMemberBanner =
-      currentRole === 'member' && (activeTab === 'members' || activeTab === 'kasse' || activeTab === 'reports') ? (
+      currentRole === 'member' &&
+      (activeTab === 'members' ||
+        activeTab === 'kasse' ||
+        activeTab === 'finanz' ||
+        activeTab === 'reports') ? (
         <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#EFF6FF] border border-[#1D4ED8]/30 text-xs text-[#1E3A8A]">
           {lang === 'de'
             ? 'Mitglieder-Ansicht: Nur-Lesen (durch Admin freigegeben).'
@@ -3309,6 +3750,8 @@ export default function App() {
         subTabTrigger={homeSubTabTrigger}
         subTabColors={subTabColors}
         onChangeSubTabColor={handleChangeSubTabColor}
+        canUndoSubTabColor={subTabColorUndoCount > 0}
+        onUndoSubTabColor={handleUndoSubTabColor}
         canEditColors={isSuperAdmin || isManagerOrAbove}
       />
     );
@@ -3326,6 +3769,32 @@ export default function App() {
             canEdit={canEditPage('vorstand')}
             groupOrder={layoutOrder.committeeOrder}
             onChange={handleSaveCommittees}
+          />
+        );
+      case 'women':
+        return (
+          <WomenBranchPage
+            lang={lang}
+            user={user}
+            members={members}
+            memberPhotos={memberPhotos}
+            canEditSales={canEditPage('women')}
+            isMemberReadOnly={!isStaff}
+            canModerateChat={isSuperAdmin || isManagerOrAbove}
+            onOpenLogin={() => setLoginModalOpen(true)}
+          />
+        );
+      case 'youth':
+        return (
+          <YouthBranchPage
+            lang={lang}
+            user={user}
+            members={members}
+            memberPhotos={memberPhotos}
+            canEditActivities={canEditPage('youth')}
+            isMemberReadOnly={!isStaff}
+            canModerateChat={isSuperAdmin || isManagerOrAbove}
+            onOpenLogin={() => setLoginModalOpen(true)}
           />
         );
       case 'members':
@@ -3361,12 +3830,15 @@ export default function App() {
               onAssignMissingMemberIds={handleAssignMissingMemberIds}
               onDeleteMember={handleDeleteMember}
               onToggleMonth={handleToggleMonth}
+              onSaveMemberMonths={handleSaveMemberMonths}
               onTogglePaymentMethod={handleTogglePaymentMethod}
+              canDeleteMembers={isManagerOrAbove}
+              canEditDues={isManagerOrAbove || isTreasurerOrAbove}
               onJumpToTaxPdf={(memberId) => {
                 setTaxPreselectMemberId(memberId);
                 setKasseSubTab('reports');
                 setKasseSubTabTrigger((n) => n + 1);
-                setActiveTab('kasse');
+                setActiveTab('finanz');
               }}
               canViewList={canViewPage('members')}
               initialSubTab={membersSubTab}
@@ -3381,11 +3853,17 @@ export default function App() {
               privateConfig={privateConfig}
               subTabColors={subTabColors}
               onChangeSubTabColor={handleChangeSubTabColor}
+              canUndoSubTabColor={subTabColorUndoCount > 0}
+              onUndoSubTabColor={handleUndoSubTabColor}
               canEditColors={isSuperAdmin || isManagerOrAbove}
+              isMemberReadOnly={!isStaff && currentRole === 'member'}
+              canManageSignature={isStaff}
             />
           </>
         );
       case 'kasse':
+      case 'finanz': {
+        const ledgerScope = activeTab === 'finanz' ? 'finanz' : 'kasse';
         if (!authReady) {
           return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
         }
@@ -3403,6 +3881,8 @@ export default function App() {
           <>
             {readOnlyMemberBanner}
             <KassePage
+              key={ledgerScope}
+              ledgerScope={ledgerScope}
               t={t}
               lang={lang}
               year={year}
@@ -3419,15 +3899,25 @@ export default function App() {
               onDeleteTransaction={handleDeleteTransaction}
               onSaveReceipt={handleSaveReceipt}
               subTabOrder={layoutOrder.kasseSubOrder}
-              initialSubTab={kasseSubTab}
+              initialSubTab={
+                ledgerScope === 'kasse' &&
+                (kasseSubTab === 'reports' || kasseSubTab === 'finanzamt')
+                  ? 'all'
+                  : kasseSubTab
+              }
               subTabTrigger={kasseSubTabTrigger}
               preselectedMemberId={taxPreselectMemberId}
               subTabColors={subTabColors}
               onChangeSubTabColor={handleChangeSubTabColor}
+              canUndoSubTabColor={subTabColorUndoCount > 0}
+              onUndoSubTabColor={handleUndoSubTabColor}
               canEditColors={isSuperAdmin || isTreasurerOrAbove || isManagerOrAbove}
+              restrictedSummaryOnly={currentRole === 'manager' && !isSuperAdmin && !myCustomPerm?.pages?.kasse?.edit}
+              currentUserKey={user?.uid || user?.email || null}
             />
           </>
         );
+      }
       case 'revisions':
         if (!isSuperAdmin && !isDesignatedApprover) {
           return (
@@ -3470,6 +3960,7 @@ export default function App() {
           <AccessControlPage
             lang={lang}
             requests={accessRequests}
+            members={members}
             admins={staffAdmins}
             customPermissions={customPermissions}
             onSaveCustomPermission={handleSaveCustomPermission}
@@ -3486,39 +3977,41 @@ export default function App() {
 
   const activeTabStyles = (() => {
     const p = themeMap[activeTab];
-    if (!p) return '';
+    const elMap = elementThemeMap[activeTab];
     const rules: string[] = [];
-    const buildDecl = (area: ThemeAreaKey) => {
-      const o = p[area];
-      if (!o) return '';
-      const decls: string[] = [];
-      if (o.bgColor !== undefined || o.bgOpacity !== undefined) {
-        const hex = (o.bgColor || '#FFFFFF').replace('#', '').padEnd(6, '0').slice(0, 6);
-        const r = parseInt(hex.slice(0, 2), 16) || 255;
-        const g = parseInt(hex.slice(2, 4), 16) || 255;
-        const b = parseInt(hex.slice(4, 6), 16) || 255;
-        const a = Math.max(0, Math.min(100, o.bgOpacity ?? 100)) / 100;
-        decls.push(`background-color: rgba(${r}, ${g}, ${b}, ${a}) !important;`);
+    if (p) {
+      const cardDecl = buildAreaCssDecls(p.card);
+      if (cardDecl) {
+        rules.push(
+          `[data-sheet-page="${activeTab}"] section, [data-sheet-page="${activeTab}"] article { ${cardDecl} }`,
+        );
       }
-      if (o.textColor !== undefined) {
-        decls.push(`color: ${o.textColor} !important;`);
+      const tableDecl = buildAreaCssDecls(p.table);
+      if (tableDecl) rules.push(`[data-sheet-page="${activeTab}"] table { ${tableDecl} }`);
+      const headerDecl = buildAreaCssDecls(p.header);
+      if (headerDecl) {
+        rules.push(
+          `[data-sheet-page="${activeTab}"] > div:first-of-type + div, [data-sheet-page="${activeTab}"] h1 { ${headerDecl} }`,
+        );
       }
-      if (o.borderColor !== undefined || o.borderWidth !== undefined) {
-        const w = Math.max(0, Math.min(8, o.borderWidth ?? 1));
-        decls.push(`border-color: ${o.borderColor || '#E2E5E9'} !important;`);
-        decls.push(`border-width: ${w}px !important;`);
-        decls.push(`border-style: ${w > 0 ? 'solid' : 'none'} !important;`);
+      const btnDecl = buildAreaCssDecls(p.button);
+      if (btnDecl) {
+        rules.push(`[data-sheet-page="${activeTab}"] button[type="submit"] { ${btnDecl} }`);
       }
-      return decls.join(' ');
-    };
-    const cardDecl = buildDecl('card');
-    if (cardDecl) rules.push(`[data-sheet-page="${activeTab}"] section, [data-sheet-page="${activeTab}"] article { ${cardDecl} }`);
-    const tableDecl = buildDecl('table');
-    if (tableDecl) rules.push(`[data-sheet-page="${activeTab}"] table { ${tableDecl} }`);
-    const headerDecl = buildDecl('header');
-    if (headerDecl) rules.push(`[data-sheet-page="${activeTab}"] > div:first-of-type + div, [data-sheet-page="${activeTab}"] h1 { ${headerDecl} }`);
-    const btnDecl = buildDecl('button');
-    if (btnDecl) rules.push(`[data-sheet-page="${activeTab}"] button[type="submit"] { ${btnDecl} }`);
+    }
+    if (elMap) {
+      Object.entries(elMap).forEach(([elementKey, override]) => {
+        const decl = buildAreaCssDecls(override);
+        if (!decl) return;
+        const selector = elementKeyToCssSelector(activeTab, elementKey);
+        if (selector) rules.push(`${selector} { ${decl} }`);
+      });
+    }
+    if (palettePickMode) {
+      rules.push(
+        `[data-sheet-page="${activeTab}"] [data-palette-hover="true"] { outline: 2px dashed #E3010B !important; outline-offset: 2px !important; cursor: crosshair !important; }`,
+      );
+    }
     return rules.join('\n');
   })();
 
@@ -3554,6 +4047,7 @@ export default function App() {
         onPickTabForPalette={(tab) => {
           setPalettePage(tab);
           setPaletteSelectedArea('tab');
+          setPaletteSelectedElement(null);
         }}
         onOpenOrderModal={isManagerOrAbove ? () => setOrderModalOpen(true) : undefined}
       />
@@ -3628,15 +4122,25 @@ export default function App() {
           pageTitle={excelTabs.find((x) => x.key === palettePage)?.label || palettePage}
           selectedArea={paletteSelectedArea}
           onSelectArea={setPaletteSelectedArea}
+          selectedElement={
+            paletteSelectedElement && palettePage === activeTab ? paletteSelectedElement : null
+          }
+          onClearElement={() => setPaletteSelectedElement(null)}
+          elementThemeMap={elementThemeMap}
+          onChangeElement={handleChangeThemeElement}
+          onResetElement={handleResetThemeElement}
           pickMode={palettePickMode}
           onTogglePickMode={() => setPalettePickMode((v) => !v)}
           themeMap={themeMap}
           canPersistCloud={isSuperAdmin}
           onChangeArea={handleChangeThemeArea}
           onResetPage={handleResetThemePage}
+          canUndo={themeUndoCount > 0}
+          onUndo={handleUndoTheme}
           onSaveTheme={handleSaveThemeCloud}
           onClose={() => {
             setPalettePage(null);
+            setPaletteSelectedElement(null);
             setPalettePickMode(false);
           }}
         />

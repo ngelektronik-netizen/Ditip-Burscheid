@@ -43,18 +43,25 @@ async function startServer() {
   });
 
   app.get('/api/hutbe', async (req, res) => {
-    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const reqLang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
+    let rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl && (reqLang === 'tr' || reqLang === 'de')) {
+      rawUrl =
+        reqLang === 'de'
+          ? 'https://www.ditib.de/default1.php?id=11&sid=12&lang=de'
+          : 'https://www.ditib.de/default1.php?id=11&sid=12&lang=en';
+    }
     if (!rawUrl) {
-      return res.status(400).json({ ok: false, message: 'Missing url parameter.' });
+      return res.status(400).json({ ok: false, error: 'Missing url parameter.' });
     }
     let parsed: URL;
     try {
       parsed = new URL(rawUrl);
     } catch {
-      return res.status(400).json({ ok: false, message: 'Invalid URL format.' });
+      return res.status(400).json({ ok: false, error: 'Invalid URL format.' });
     }
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return res.status(400).json({ ok: false, message: 'Only http/https URLs are allowed.' });
+      return res.status(400).json({ ok: false, error: 'Only http/https URLs are allowed.' });
     }
     // Block loopback / private metadata hosts
     const host = parsed.hostname.toLowerCase();
@@ -67,72 +74,252 @@ async function startServer() {
       host.startsWith('169.254.') ||
       host.endsWith('.internal')
     ) {
-      return res.status(400).json({ ok: false, message: 'Disallowed host.' });
+      return res.status(400).json({ ok: false, error: 'Disallowed host.' });
     }
 
-    try {
+    const decodeEntities = (input: string): string => {
+      const named: Record<string, string> = {
+        '&nbsp;': ' ',
+        '&amp;': '&',
+        '&quot;': '"',
+        '&#39;': "'",
+        '&apos;': "'",
+        '&lt;': '<',
+        '&gt;': '>',
+        '&rsquo;': '’',
+        '&lsquo;': '‘',
+        '&rdquo;': '”',
+        '&ldquo;': '“',
+        '&bdquo;': '„',
+        '&laquo;': '«',
+        '&raquo;': '»',
+        '&ndash;': '–',
+        '&mdash;': '—',
+        '&hellip;': '…',
+        '&uuml;': 'ü',
+        '&Uuml;': 'Ü',
+        '&ouml;': 'ö',
+        '&Ouml;': 'Ö',
+        '&auml;': 'ä',
+        '&Auml;': 'Ä',
+        '&szlig;': 'ß',
+        '&ccedil;': 'ç',
+        '&Ccedil;': 'Ç',
+        '&acirc;': 'â',
+        '&Acirc;': 'Â',
+        '&icirc;': 'î',
+        '&Icirc;': 'Î',
+        '&ucirc;': 'û',
+        '&Ucirc;': 'Û',
+        '&scedil;': 'ş',
+        '&Scedil;': 'Ş',
+        '&gbreve;': 'ğ',
+        '&Gbreve;': 'Ğ',
+        '&yacute;': 'ı',
+      };
+      return input
+        .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+          const code = parseInt(hex, 16);
+          return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+        })
+        .replace(/&#(\d+);/g, (_m, dec) => {
+          const code = parseInt(dec, 10);
+          return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+        })
+        .replace(/&[a-zA-Z]+;/g, (ent) => named[ent] ?? ent);
+    };
+
+    const htmlToPlainText = (fragment: string): string => {
+      return decodeEntities(
+        fragment
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+          .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+          .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/(p|div|li|h[1-6])>/gi, '\n\n')
+          .replace(/<(p|div|li|h[1-6])[^>]*>/gi, '\n')
+          .replace(/<[^>]+>/g, ''),
+      )
+        .replace(/\r/g, '')
+        .split('\n')
+        .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+        .filter((l) => l.length > 0)
+        .join('\n\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    };
+
+    const fetchPage = async (urlStr: string) => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 9000);
-      const resp = await fetch(parsed.toString(), {
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; DitibBurscheid/1.0)',
-          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
-        },
-      });
-      clearTimeout(timeout);
-      if (!resp.ok) {
-        return res.status(502).json({ ok: false, message: `Remote site returned HTTP ${resp.status}.` });
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const resp = await fetch(urlStr, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; DitibBurscheid/1.0)',
+            Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+          },
+        });
+        return resp;
+      } finally {
+        clearTimeout(timeout);
       }
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-      if (contentType.includes('pdf')) {
+    };
+
+    try {
+      const sourceUrl = parsed.toString();
+      const isDitibHost = host === 'ditib.de' || host === 'www.ditib.de';
+      const isTrRequest =
+        reqLang === 'tr' || parsed.searchParams.get('lang')?.toLowerCase() === 'tr';
+
+      // On ditib.de legacy PHP site, Turkish hutbe listing lives under lang=en (lang=tr falls back to German!)
+      let listUrlToFetch = sourceUrl;
+      if (isDitibHost && isTrRequest && parsed.pathname.includes('default1.php')) {
+        const rewritten = new URL(sourceUrl);
+        rewritten.searchParams.set('lang', 'en');
+        listUrlToFetch = rewritten.toString();
+      } else if (isDitibHost && (parsed.pathname === '/' || parsed.pathname.endsWith('/index.php'))) {
+        listUrlToFetch =
+          reqLang === 'de'
+            ? 'https://www.ditib.de/default1.php?id=11&sid=12&lang=de'
+            : 'https://www.ditib.de/default1.php?id=11&sid=12&lang=en';
+      }
+
+      const firstResp = await fetchPage(listUrlToFetch);
+      if (!firstResp.ok) {
+        return res.status(502).json({ ok: false, error: `Remote site returned HTTP ${firstResp.status}.` });
+      }
+      const firstContentType = (firstResp.headers.get('content-type') || '').toLowerCase();
+      if (firstContentType.includes('pdf')) {
         return res.json({
           ok: true,
-          url: parsed.toString(),
+          url: sourceUrl,
+          resolvedUrl: listUrlToFetch,
+          sourceUrl,
           isPdf: true,
           title: decodeURIComponent(parsed.pathname.split('/').pop() || 'Cuma Hutbesi'),
           text: '',
         });
       }
-      const html = await resp.text();
-      const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-      const rawTitle = (titleMatch?.[1] || '').replace(/\s+/g, ' ').trim();
-      const cleanText = html
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
-        .replace(/<header[\s\S]*?<\/header>/gi, ' ')
-        .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
-        .replace(/<(br|p|div|li|h[1-6])[^>]*>/gi, '\n')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/gi, "'")
-        .replace(/&uuml;/gi, 'ü')
-        .replace(/&ouml;/gi, 'ö')
-        .replace(/&auml;/gi, 'ä')
-        .replace(/&szlig;/gi, 'ß')
-        .replace(/&Uuml;/gi, 'Ü')
-        .replace(/&Ouml;/gi, 'Ö')
-        .replace(/&Auml;/gi, 'Ä')
-        .replace(/\r/g, '')
-        .split('\n')
-        .map((l) => l.replace(/\s+/g, ' ').trim())
-        .filter((l) => l.length >= 20)
-        .slice(0, 60)
-        .join('\n\n');
+
+      let html = await firstResp.text();
+      let resolvedUrl = listUrlToFetch;
+      let hutbeNumber: number | undefined;
+      let listTitle = '';
+
+      // If this is a DITIB hutbe listing page, extract the newest (top) detail_predigt link and follow it!
+      if (isDitibHost && !parsed.pathname.includes('detail_predigt')) {
+        const targetPattern = isTrRequest || listUrlToFetch.includes('lang=en')
+          ? /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt2\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i
+          : /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt1\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
+        const fallbackPattern =
+          /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt[12]\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
+
+        // Pick the highest hutbe id or the first real titled match in the main list area
+        const matches: Array<{ href: string; id: number; label: string }> = [];
+        const globalRegex = new RegExp(
+          (targetPattern.test(html) ? targetPattern : fallbackPattern).source,
+          'gi',
+        );
+        let m: RegExpExecArray | null;
+        while ((m = globalRegex.exec(html)) !== null) {
+          const cleanHref = decodeEntities(m[1]).replace(/^\.\.\//, '');
+          const idNum = parseInt(m[2], 10);
+          const lbl = decodeEntities(m[3].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+          if (Number.isFinite(idNum) && idNum > 0) {
+            matches.push({ href: cleanHref, id: idNum, label: lbl });
+          }
+        }
+        if (matches.length > 0) {
+          const maxId = Math.max(...matches.map((x) => x.id));
+          const best =
+            matches.find((x) => x.id === maxId && x.label && !/^\[?(devamı|mehr|weiter|devami)\]?$/i.test(x.label)) ||
+            matches.find((x) => x.id === maxId) ||
+            matches[0];
+          hutbeNumber = best.id;
+          if (best.label && !/^\[?(devamı|mehr|weiter|devami)\]?$/i.test(best.label)) {
+            listTitle = best.label;
+          }
+          resolvedUrl = new URL(best.href, 'https://www.ditib.de/').toString();
+          const detailResp = await fetchPage(resolvedUrl);
+          if (detailResp.ok) {
+            html = await detailResp.text();
+          }
+        }
+      }
+
+      // Extract article body for DITIB detail_predigt pages cleanly
+      let extractedTitle = listTitle;
+      let extractedDate = '';
+      let extractedBody = '';
+
+      if (isDitibHost && resolvedUrl.includes('detail_predigt')) {
+        const startMatch =
+          /<p[^>]*text-align\s*:\s*center[^>]*>[\s\S]*?<strong>([\s\S]*?)<\/strong>[\s\S]*?<\/p>/i.exec(
+            html,
+          );
+        if (startMatch) {
+          extractedTitle = decodeEntities(startMatch[1].replace(/<[^>]+>/g, ''))
+            .replace(/\s+/g, ' ')
+            .trim();
+          const dateInHeader = /(\d{2})\.(\d{2})\.(\d{4})/.exec(startMatch[0]);
+          if (dateInHeader) {
+            extractedDate = `${dateInHeader[3]}-${dateInHeader[2]}-${dateInHeader[1]}`;
+          }
+          const afterHeader = html.slice(startMatch.index + startMatch[0].length);
+          const endMarkers = [
+            /<a[^>]*javascript:window\.print\(\)/i,
+            /<div\s+class=["']col_5["'][^>]*>\s*\d{4}-\d{2}-\d{2}/i,
+            /Alle Rechte vorbehalten/i,
+            /<ul\s+class=["']accordion["']/i,
+          ];
+          let endIdx = afterHeader.length;
+          for (const marker of endMarkers) {
+            const em = marker.exec(afterHeader);
+            if (em && em.index < endIdx) endIdx = em.index;
+          }
+          const bodyHtml = afterHeader.slice(0, endIdx);
+          if (!extractedDate) {
+            const isoDateMatch = /(\d{4}-\d{2}-\d{2})/.exec(afterHeader.slice(0, Math.min(afterHeader.length, endIdx + 300)));
+            if (isoDateMatch) extractedDate = isoDateMatch[1];
+          }
+          extractedBody = htmlToPlainText(bodyHtml);
+        }
+      }
+
+      if (!extractedBody) {
+        const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+        if (!extractedTitle) {
+          extractedTitle = decodeEntities(titleMatch?.[1] || '').replace(/\s+/g, ' ').trim();
+        }
+        extractedBody = htmlToPlainText(html)
+          .split('\n\n')
+          .filter((l) => l.length >= 20)
+          .slice(0, 60)
+          .join('\n\n');
+      }
+
+      const idInResolved = /[?&]id=(\d+)/i.exec(resolvedUrl);
+      if (!hutbeNumber && idInResolved) {
+        hutbeNumber = parseInt(idInResolved[1], 10);
+      }
 
       return res.json({
         ok: true,
-        url: parsed.toString(),
+        url: sourceUrl,
+        resolvedUrl,
+        sourceUrl,
+        hutbeNumber,
+        date: extractedDate || undefined,
         isPdf: false,
-        title: rawTitle.slice(0, 180) || 'Cuma Hutbesi / Freitagspredigt',
-        text: cleanText.slice(0, 8000),
+        title: (extractedTitle || 'Cuma Hutbesi / Freitagspredigt').slice(0, 180),
+        text: extractedBody.slice(0, 10000),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Fetch error';
-      return res.status(502).json({ ok: false, message: `Could not fetch URL: ${msg}` });
+      return res.status(502).json({ ok: false, error: `Could not fetch URL: ${msg}` });
     }
   });
 

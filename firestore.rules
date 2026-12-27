@@ -105,9 +105,9 @@ service cloud.firestore {
         && isOptString(data, 'note', 500)
         && isOptString(data, 'requestedRole', 40)
         && data.status in ['pending', 'approved', 'rejected']
-        && data.allowedPages is list && data.allowedPages.size() <= 12
-        && data.allowedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])
-        && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 12 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])))
+        && data.allowedPages is list && data.allowedPages.size() <= 16
+        && data.allowedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])
+        && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 16 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -252,7 +252,7 @@ service cloud.firestore {
       return data.keys().hasAll(['type', 'category', 'date', 'year', 'month', 'amount', 'paymentMethod', 'createdBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'type', 'category', 'date', 'year', 'month', 'amount', 'paymentMethod',
-          'description', 'personName', 'memberId', 'notes', 'receiptId', 'receiptNo',
+          'description', 'personName', 'memberId', 'notes', 'accountCode', 'receiptId', 'receiptNo',
           'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.type in ['income', 'expense']
@@ -269,6 +269,7 @@ service cloud.firestore {
         && isOptString(data, 'personName', 140)
         && isOptString(data, 'memberId', 128)
         && isOptString(data, 'notes', 800)
+        && isOptString(data, 'accountCode', 16)
         && isOptString(data, 'receiptId', 128)
         && isOptString(data, 'receiptNo', 60)
         && isValidId(data.createdBy)
@@ -342,7 +343,7 @@ service cloud.firestore {
     function isValidCommitteeMember(data) {
       return data.keys().hasAll(['group', 'roleTitle', 'fullName', 'sortIndex', 'updatedAt'])
         && data.keys().hasOnly(['group', 'roleTitle', 'fullName', 'phone', 'email', 'duties', 'photoDataUrl', 'sortIndex', 'updatedAt'])
-        && data.group in ['board', 'audit', 'advisory']
+        && data.group in ['board', 'audit', 'advisory', 'women_board', 'youth_board']
         && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 120
         && data.fullName is string && data.fullName.size() <= 140
         && isOptString(data, 'phone', 60)
@@ -366,13 +367,30 @@ service cloud.firestore {
 
     function isValidUserPermission(data) {
       return data.keys().hasAll(['email', 'canApproveLogins', 'pages', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'uid', 'displayName', 'canApproveLogins', 'pages', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'displayName', 'canApproveLogins', 'staffRole', 'pages', 'updatedAt'])
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && isOptString(data, 'uid', 128)
         && isOptString(data, 'displayName', 120)
         && data.canApproveLogins is bool
+        && (!( 'staffRole' in data ) || data.staffRole in ['', 'developer', 'admin', 'manager', 'treasurer', 'kassa', 'board'])
         && data.pages is map && data.pages.size() <= 16
         && data.updatedAt is timestamp;
+    }
+
+    function staffInviteDocId() {
+      return 'perm_' + request.auth.token.email.lower().replace('@', '_at_').replace('[^a-z0-9_-]', '_');
+    }
+
+    function hasMatchingStaffInvite(uid, role) {
+      return isVerified()
+        && request.auth.uid == uid
+        && request.auth.token.email is string
+        && staffInviteDocId().size() <= 120
+        && exists(/databases/$(database)/documents/userPermissions/$(staffInviteDocId()))
+        && get(/databases/$(database)/documents/userPermissions/$(staffInviteDocId())).data.email.lower() == request.auth.token.email.lower()
+        && ('staffRole' in get(/databases/$(database)/documents/userPermissions/$(staffInviteDocId())).data)
+        && get(/databases/$(database)/documents/userPermissions/$(staffInviteDocId())).data.staffRole == role
+        && role in ['developer', 'admin', 'manager', 'treasurer', 'kassa', 'board'];
     }
 
     function isValidRevision(data) {
@@ -389,19 +407,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Staff / Admin roles collection
+    // Staff / Admin roles collection (SuperAdmin direct manage OR verified self-claim from email-assigned invite)
     match /admins/{uid} {
       allow get: if isValidId(uid) && isVerified() && (request.auth.uid == uid || isSuperAdmin());
       allow list: if isSuperAdmin();
-      allow create: if isValidId(uid) && isSuperAdmin() && isValidAdminUser(incoming())
+      allow create: if isValidId(uid) && isValidAdminUser(incoming())
         && incoming().uid == uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(uid) && isSuperAdmin() && isValidAdminUser(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (incoming().email.lower() == request.auth.token.email.lower() && hasMatchingStaffInvite(uid, incoming().role))
+        );
+      allow update: if isValidId(uid) && isValidAdminUser(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'updatedAt'])
+        && (
+          isSuperAdmin()
+          || (incoming().email.lower() == request.auth.token.email.lower() && hasMatchingStaffInvite(uid, incoming().role))
+        );
       allow delete: if isValidId(uid) && isSuperAdmin();
     }
 
@@ -578,7 +604,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'type', 'category', 'date', 'year', 'month', 'amount', 'paymentMethod',
-          'description', 'personName', 'memberId', 'notes', 'receiptId', 'receiptNo', 'updatedAt'
+          'description', 'personName', 'memberId', 'notes', 'accountCode', 'receiptId', 'receiptNo', 'updatedAt'
         ]);
       allow delete: if isValidId(txId) && isTreasurer();
     }
@@ -627,7 +653,7 @@ service cloud.firestore {
     // Public Committees directory (Vorstand, Denetleme, Danışma)
     match /committees/{memberId} {
       allow get: if isValidId(memberId);
-      allow list: if resource.data.group in ['board', 'audit', 'advisory'];
+      allow list: if resource.data.group in ['board', 'audit', 'advisory', 'women_board', 'youth_board'];
       allow create, update: if isValidId(memberId) && isManager() && isValidCommitteeMember(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(memberId) && isManager();
@@ -664,6 +690,77 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(revId) && isSuperAdmin();
+    }
+
+    function isValidBranchSale(data) {
+      return data.keys().hasAll(['branch', 'itemName', 'quantity', 'unitPrice', 'total', 'date', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['branch', 'itemName', 'quantity', 'unitPrice', 'total', 'date', 'note', 'createdBy', 'createdAt'])
+        && data.branch in ['women', 'youth']
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 140
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 10000
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000
+        && data.total is number && data.total >= 0 && data.total <= 1000000
+        && isValidDateString(data.date)
+        && isOptString(data, 'note', 400)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBranchActivity(data) {
+      return data.keys().hasAll(['branch', 'title', 'date', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['branch', 'title', 'date', 'time', 'location', 'description', 'createdBy', 'createdAt'])
+        && data.branch in ['women', 'youth']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isValidDateString(data.date)
+        && isOptString(data, 'time', 20)
+        && isOptString(data, 'location', 160)
+        && isOptString(data, 'description', 1000)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBranchChat(data) {
+      return data.keys().hasAll(['branch', 'authorUid', 'authorName', 'text', 'createdAtIso', 'createdAt'])
+        && data.keys().hasOnly(['branch', 'authorUid', 'authorName', 'text', 'createdAtIso', 'createdAt'])
+        && data.branch in ['women', 'youth']
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    // Kadın Kolları / Gençlik Kolları Sales (Verkauf)
+    match /branchSales/{saleId} {
+      allow get: if isValidId(saleId) && (isStaff() || isApprovedFor('women') || isApprovedFor('youth'));
+      allow list: if isStaff() || isApprovedFor('women') || isApprovedFor('youth');
+      allow create: if isValidId(saleId) && isStaff() && isValidBranchSale(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(saleId) && isStaff();
+    }
+
+    // Kadın Kolları / Gençlik Kolları Activities (Aktiviteler)
+    match /branchActivities/{actId} {
+      allow get: if isValidId(actId);
+      allow list: if resource.data.branch in ['women', 'youth'];
+      allow create: if isValidId(actId) && isStaff() && isValidBranchActivity(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(actId) && isStaff();
+    }
+
+    // Kadın Kolları / Gençlik Kolları Group Chat
+    match /branchChats/{msgId} {
+      allow get: if isValidId(msgId) && isVerified();
+      allow list: if isVerified();
+      allow create: if isValidId(msgId) && isVerified() && isValidBranchChat(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(msgId) && isVerified() && (isManager() || existing().authorUid == request.auth.uid);
     }
   }
 }

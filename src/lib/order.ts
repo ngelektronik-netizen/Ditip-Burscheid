@@ -5,8 +5,11 @@ export const LAYOUT_ORDER_STORAGE_KEY = 'ditib_layout_order_v1';
 export const DEFAULT_TAB_ORDER: NavTab[] = [
   'home',
   'vorstand',
-  'members',
+  'women',
+  'youth',
   'kasse',
+  'finanz',
+  'members',
   'revisions',
   'access',
 ];
@@ -40,6 +43,8 @@ export const DEFAULT_COMMITTEE_ORDER: CommitteeGroup[] = [
   'board',
   'audit',
   'advisory',
+  'women_board',
+  'youth_board',
 ];
 
 export interface LayoutOrderConfig {
@@ -58,13 +63,56 @@ export function mergeOrderWithDefaults<T extends string>(saved: unknown, default
   return [...unique, ...missing];
 }
 
+export function mergeTabOrderWithDefaults(saved: unknown): NavTab[] {
+  const merged = mergeOrderWithDefaults(saved, DEFAULT_TAB_ORDER);
+  if (!Array.isArray(saved)) return merged;
+
+  const savedValid = saved.filter((item): item is NavTab =>
+    DEFAULT_TAB_ORDER.includes(item as NavTab),
+  );
+  let next = [...merged];
+
+  const missingBranches = (['women', 'youth'] as NavTab[]).filter(
+    (b) => !savedValid.includes(b),
+  );
+  if (missingBranches.length > 0) {
+    // Place newly added branch tabs right after 'vorstand' (before 'kasse')
+    next = next.filter((t) => !missingBranches.includes(t));
+    const vorstandIdx = next.indexOf('vorstand');
+    const kasseIdx = next.indexOf('kasse');
+    let insertAt = next.length;
+    if (vorstandIdx !== -1) {
+      insertAt = vorstandIdx + 1;
+    } else if (kasseIdx !== -1) {
+      insertAt = kasseIdx;
+    }
+    next.splice(insertAt, 0, ...missingBranches);
+  }
+
+  if (!savedValid.includes('finanz')) {
+    // Place newly added 'finanz' tab right after 'kasse' (between Kasse and Roller & Onay)
+    next = next.filter((t) => t !== 'finanz');
+    const kasseIdx = next.indexOf('kasse');
+    const accessIdx = next.indexOf('access');
+    let insertAt = next.length;
+    if (kasseIdx !== -1) {
+      insertAt = kasseIdx + 1;
+    } else if (accessIdx !== -1) {
+      insertAt = accessIdx;
+    }
+    next.splice(insertAt, 0, 'finanz');
+  }
+
+  return next;
+}
+
 export function loadLayoutOrder(): LayoutOrderConfig {
   try {
     const raw = localStorage.getItem(LAYOUT_ORDER_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LayoutOrderConfig>;
       return {
-        tabOrder: mergeOrderWithDefaults(parsed.tabOrder, DEFAULT_TAB_ORDER),
+        tabOrder: mergeTabOrderWithDefaults(parsed.tabOrder),
         homeSubOrder: mergeOrderWithDefaults(parsed.homeSubOrder, DEFAULT_HOME_SUB_ORDER),
         membersSubOrder: mergeOrderWithDefaults(parsed.membersSubOrder, DEFAULT_MEMBERS_SUB_ORDER),
         kasseSubOrder: mergeOrderWithDefaults(parsed.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),

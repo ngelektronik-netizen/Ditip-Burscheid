@@ -210,6 +210,7 @@
         "personName": { "type": "string", "maxLength": 140 },
         "memberId": { "type": "string", "maxLength": 128 },
         "notes": { "type": "string", "maxLength": 800 },
+        "accountCode": { "type": "string", "maxLength": 16 },
         "receiptId": { "type": "string", "maxLength": 128 },
         "receiptNo": { "type": "string", "maxLength": 60 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -290,7 +291,7 @@
       "description": "Committee member entry for Vorstand, Audit, or Advisory groups.",
       "type": "object",
       "properties": {
-        "group": { "type": "string", "enum": ["board", "audit", "advisory"] },
+        "group": { "type": "string", "enum": ["board", "audit", "advisory", "women_board", "youth_board"] },
         "roleTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
         "fullName": { "type": "string", "maxLength": 140 },
         "phone": { "type": "string", "maxLength": 60 },
@@ -325,6 +326,7 @@
         "uid": { "type": "string", "maxLength": 128 },
         "displayName": { "type": "string", "maxLength": 120 },
         "canApproveLogins": { "type": "boolean" },
+        "staffRole": { "type": "string", "enum": ["", "developer", "admin", "manager", "treasurer", "kassa", "board"] },
         "pages": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -346,6 +348,53 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["timestamp", "userEmail", "userName", "userRole", "action", "summary", "snapshotJson", "createdBy", "createdAt"]
+    },
+    "BranchSale": {
+      "title": "BranchSale",
+      "description": "Sales item entry for Kadın Kolları or Gençlik Kolları.",
+      "type": "object",
+      "properties": {
+        "branch": { "type": "string", "enum": ["women", "youth"] },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "total": { "type": "number" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branch", "itemName", "quantity", "unitPrice", "total", "date", "createdBy", "createdAt"]
+    },
+    "BranchActivity": {
+      "title": "BranchActivity",
+      "description": "Activity entry for Kadın Kolları or Gençlik Kolları.",
+      "type": "object",
+      "properties": {
+        "branch": { "type": "string", "enum": ["women", "youth"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branch", "title", "date", "createdBy", "createdAt"]
+    },
+    "BranchChat": {
+      "title": "BranchChat",
+      "description": "Group chat message for Kadın Kolları or Gençlik Kolları.",
+      "type": "object",
+      "properties": {
+        "branch": { "type": "string", "enum": ["women", "youth"] },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branch", "authorUid", "authorName", "text", "createdAtIso", "createdAt"]
     }
   },
   "firestore": {
@@ -424,6 +473,18 @@
     "/revisions/{revId}": {
       "schema": { "$ref": "#/entities/RevisionEntry" },
       "description": "Restorable configuration revision history snapshots."
+    },
+    "/branchSales/{saleId}": {
+      "schema": { "$ref": "#/entities/BranchSale" },
+      "description": "Sales entries for Kadın Kolları / Gençlik Kolları."
+    },
+    "/branchActivities/{actId}": {
+      "schema": { "$ref": "#/entities/BranchActivity" },
+      "description": "Activities for Kadın Kolları / Gençlik Kolları."
+    },
+    "/branchChats/{msgId}": {
+      "schema": { "$ref": "#/entities/BranchChat" },
+      "description": "Group chat messages for Kadın Kolları / Gençlik Kolları."
     }
   }
 }

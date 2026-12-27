@@ -5,9 +5,12 @@ export type NavTab =
   | 'board'
   | 'qibla'
   | 'vorstand'
+  | 'women'
+  | 'youth'
   | 'gallery'
   | 'members'
   | 'kasse'
+  | 'finanz'
   | 'reports'
   | 'association'
   | 'profile'
@@ -29,7 +32,7 @@ export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'ga
 
 export type MembersSubTab = 'list' | 'profile';
 
-export type CommitteeGroup = 'board' | 'audit' | 'advisory';
+export type CommitteeGroup = 'board' | 'audit' | 'advisory' | 'women_board' | 'youth_board';
 
 export interface CommitteeMember {
   id: string;
@@ -60,6 +63,10 @@ export type PermissionPage =
   | 'board'
   | 'qibla'
   | 'vorstand'
+  | 'audit'
+  | 'advisory'
+  | 'women'
+  | 'youth'
   | 'gallery'
   | 'members'
   | 'kasse'
@@ -79,6 +86,7 @@ export interface CustomUserPermission {
   uid?: string;
   displayName?: string;
   canApproveLogins: boolean;
+  staffRole?: 'developer' | 'admin' | 'manager' | 'treasurer';
   pages: PagePermissionMap;
   updatedAt: string;
 }
@@ -168,6 +176,47 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'other_expense',
 ];
 
+export interface SkrAccountOption {
+  code: string;
+  label: string;
+  range: string;
+}
+
+export const SKR_ACCOUNTS: SkrAccountOption[] = [
+  { code: '2000', range: '2000–', label: 'Ideeller Bereich' },
+  { code: '3200', range: '3200–', label: 'Ertragsneutrale Posten' },
+  { code: '4000', range: '4000–', label: 'Vermögensverwaltung' },
+  { code: '5000', range: '5000–', label: 'Zweckbetrieb Sport' },
+  { code: '6000', range: '6000–', label: 'Weitere Zweckbetriebe' },
+  { code: '7000', range: '7000–', label: 'Wirtschaftlicher Geschäftsbetrieb Sport' },
+  { code: '8000', range: '8000–', label: 'Sonstige wirtschaftliche Geschäftsbetriebe' },
+  { code: '9000', range: '9000–', label: 'Statistikkonten' },
+];
+
+export function getDefaultAccountCode(category: TransactionCategory): string {
+  switch (category) {
+    case 'kermes_sales':
+      return '8000';
+    case 'education_expense':
+      return '6000';
+    case 'contribution_cash':
+    case 'contribution_bank':
+    case 'donation':
+    case 'other_income':
+    case 'building_expense':
+    case 'staff_expense':
+    case 'admin_expense':
+    case 'other_expense':
+    default:
+      return '2000';
+  }
+}
+
+export function getSkrAccountLabel(code: string): string {
+  const found = SKR_ACCOUNTS.find((a) => a.code === code);
+  return found ? `${found.range} ${found.label}` : `${code}–`;
+}
+
 export interface PrayerTimes {
   fajr: string;
   sunrise: string;
@@ -222,6 +271,10 @@ export interface NotifyChannels {
 export interface HutbeConfig {
   urlTr: string;
   urlDe: string;
+  resolvedUrlTr?: string;
+  resolvedUrlDe?: string;
+  hutbeNumberTr?: number;
+  hutbeNumberDe?: number;
   titleTr: string;
   titleDe: string;
   bodyTr: string;
@@ -300,6 +353,7 @@ export interface CashTransaction {
   personName?: string;
   memberId?: string;
   notes?: string;
+  accountCode?: string;
   receiptId?: string;
   receiptNo?: string;
   createdBy: string;
@@ -348,4 +402,41 @@ export interface GitHubSyncStatus {
   configured: boolean;
   repo: string | null;
   branch: string | null;
+}
+
+export type BranchType = 'women' | 'youth';
+
+export interface BranchSaleItem {
+  id: string;
+  branch: BranchType;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  date: string;
+  note?: string;
+  createdBy: string;
+  createdAt?: unknown;
+}
+
+export interface BranchActivity {
+  id: string;
+  branch: BranchType;
+  title: string;
+  date: string;
+  time?: string;
+  location?: string;
+  description?: string;
+  createdBy: string;
+  createdAt?: unknown;
+}
+
+export interface BranchChatMessage {
+  id: string;
+  branch: BranchType;
+  authorUid: string;
+  authorName: string;
+  text: string;
+  createdAtIso: string;
+  createdAt?: unknown;
 }

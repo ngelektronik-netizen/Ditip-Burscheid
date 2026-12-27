@@ -30,9 +30,12 @@ const TAB_LABELS: Record<NavTab, Record<Language, string>> = {
   board: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'لوحة الإعلانات' },
   qibla: { tr: 'Kıble', de: 'Qibla', ar: 'القبلة' },
   vorstand: { tr: 'Yönetim', de: 'Vorstand', ar: 'الإدارة' },
+  women: { tr: 'Kadın Kolları', de: 'Frauenabteilung', ar: 'فرع النساء' },
+  youth: { tr: 'Gençlik Kolları', de: 'Jugendabteilung', ar: 'فرع الشباب' },
   gallery: { tr: 'Resim Galerisi', de: 'Galerie', ar: 'المعرض' },
   members: { tr: 'Üyeler', de: 'Mitglieder', ar: 'الأعضاء' },
   kasse: { tr: 'Kasa', de: 'Kasse', ar: 'الصندوق' },
+  finanz: { tr: 'Finanz', de: 'Finanz', ar: 'المالية' },
   reports: { tr: 'Mali Raporlar', de: 'Finanzamt', ar: 'التقارير المالية' },
   association: { tr: 'Dernek', de: 'Verein', ar: 'الجمعية' },
   profile: { tr: 'Profilim', de: 'Mein Profil', ar: 'ملفي الشخصي' },
@@ -69,6 +72,8 @@ const COMMITTEE_LABELS: Record<CommitteeGroup, Record<Language, string>> = {
   board: { tr: 'Yönetim Kurulu', de: 'Vorstand', ar: 'مجلس الإدارة' },
   audit: { tr: 'Denetleme Kurulu', de: 'Revisionsausschuss', ar: 'لجنة الرقابة' },
   advisory: { tr: 'Danışma Kurulu', de: 'Beirat', ar: 'المجلس الاستشاري' },
+  women_board: { tr: 'Kadın Kolları Vorstand', de: 'Frauen Vorstand', ar: 'إدارة فرع النساء' },
+  youth_board: { tr: 'Gençlik Kolları Vorstand', de: 'Jugend Vorstand', ar: 'إدارة فرع الشباب' },
 };
 
 export function PageOrderModal({

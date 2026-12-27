@@ -14,6 +14,20 @@ export interface AreaStyleConfig {
 export type PageThemeConfig = Partial<Record<ThemeAreaKey, Partial<AreaStyleConfig>>>;
 export type AppThemeMap = Partial<Record<NavTab, PageThemeConfig>>;
 
+/**
+ * Per-element overrides keyed by a deterministic target key:
+ * - Named element: `id:<data-color-id>`
+ * - Structural DOM selector relative to `[data-sheet-page]`: `sel:<css-path>`
+ */
+export type ElementStyleMap = Record<string, Partial<AreaStyleConfig>>;
+export type AppElementThemeMap = Partial<Record<NavTab, ElementStyleMap>>;
+
+export interface PickedElementTarget {
+  key: string;
+  label: string;
+  fallbackArea: ThemeAreaKey;
+}
+
 export const DEFAULT_AREA_STYLES: Record<ThemeAreaKey, AreaStyleConfig> = {
   pageBg: {
     bgColor: '#F8F9FA',
@@ -106,6 +120,170 @@ export function resolveAreaConfig(
   };
 }
 
+export function resolveElementConfig(
+  elementThemeMap: AppElementThemeMap,
+  page: NavTab,
+  elementKey: string,
+  fallbackArea: ThemeAreaKey,
+): AreaStyleConfig {
+  const override = elementThemeMap[page]?.[elementKey];
+  return {
+    ...DEFAULT_AREA_STYLES[fallbackArea],
+    ...(override || {}),
+  };
+}
+
+export function buildAreaCssDecls(override: Partial<AreaStyleConfig> | undefined): string {
+  if (!override) return '';
+  const decls: string[] = [];
+  if (override.bgColor !== undefined || override.bgOpacity !== undefined) {
+    decls.push(`background-color: ${hexToRgba(override.bgColor || '#FFFFFF', override.bgOpacity ?? 100)} !important;`);
+  }
+  if (override.textColor !== undefined) {
+    decls.push(`color: ${override.textColor} !important;`);
+  }
+  if (override.borderColor !== undefined || override.borderWidth !== undefined) {
+    const w = Math.max(0, Math.min(8, override.borderWidth ?? 1));
+    decls.push(`border-color: ${override.borderColor || '#E2E5E9'} !important;`);
+    decls.push(`border-width: ${w}px !important;`);
+    decls.push(`border-style: ${w > 0 ? 'solid' : 'none'} !important;`);
+  }
+  return decls.join(' ');
+}
+
+export function elementKeyToCssSelector(page: NavTab, elementKey: string): string {
+  const prefix = `[data-sheet-page="${page}"]`;
+  if (elementKey.startsWith('id:')) {
+    const id = elementKey.slice(3).replace(/[^a-zA-Z0-9_\-:.]/g, '');
+    return `${prefix} [data-color-id="${id}"]`;
+  }
+  if (elementKey.startsWith('sel:')) {
+    return `${prefix} ${elementKey.slice(4)}`;
+  }
+  return '';
+}
+
+function describeElement(el: HTMLElement, fallbackArea: ThemeAreaKey): string {
+  const custom = el.getAttribute('data-color-label');
+  if (custom) return custom;
+  const tag = el.tagName.toLowerCase();
+  const txt = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+  const typeLabel =
+    tag === 'button'
+      ? 'Buton'
+      : tag === 'table' || tag === 'thead' || tag === 'tbody'
+      ? 'Tablo'
+      : tag === 'h1' || tag === 'h2' || tag === 'h3'
+      ? 'Başlık'
+      : tag === 'section' || tag === 'article'
+      ? 'Bölüm'
+      : tag === 'select' || tag === 'input'
+      ? 'Alan'
+      : fallbackArea === 'pageBg'
+      ? 'Arka Plan'
+      : 'Kutu / Alan';
+  return txt ? `${typeLabel}: ${txt}` : typeLabel;
+}
+
+function buildRelativeSelector(el: HTMLElement, root: HTMLElement): string {
+  const parts: string[] = [];
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== root && parts.length < 8) {
+    const tag = cur.tagName.toLowerCase();
+    const colorId = cur.getAttribute('data-color-id');
+    if (colorId) {
+      parts.unshift(`[data-color-id="${colorId}"]`);
+      break;
+    }
+    const parent: HTMLElement | null = cur.parentElement;
+    if (!parent) break;
+    const siblings = Array.from(parent.children).filter(
+      (ch) => ch.tagName.toLowerCase() === tag,
+    );
+    const idx = siblings.indexOf(cur) + 1;
+    parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${idx})` : tag);
+    cur = parent;
+  }
+  return parts.join(' > ');
+}
+
+export function resolvePickedElementTarget(
+  rawTarget: HTMLElement,
+  root: HTMLElement,
+): PickedElementTarget | null {
+  if (rawTarget === root) return null;
+
+  // Prefer buttons, selects, inputs, tables, headings, named color boxes, sections/articles
+  const namedEl = rawTarget.closest('[data-color-id]') as HTMLElement | null;
+  const btnEl = rawTarget.closest('button') as HTMLElement | null;
+  const inputEl = rawTarget.closest('select, input, textarea') as HTMLElement | null;
+  const tableEl = rawTarget.closest('table') as HTMLElement | null;
+  const headingEl = rawTarget.closest('h1, h2, h3') as HTMLElement | null;
+  const sectionEl = rawTarget.closest('section, article') as HTMLElement | null;
+
+  // Pick the deepest meaningful target inside root
+  const candidates: Array<{ el: HTMLElement | null; area: ThemeAreaKey }> = [
+    { el: namedEl, area: btnEl && btnEl === namedEl ? 'button' : 'card' },
+    { el: btnEl, area: 'button' },
+    { el: inputEl, area: 'button' },
+    { el: headingEl, area: 'header' },
+    { el: tableEl, area: 'table' },
+    { el: sectionEl, area: 'card' },
+  ];
+
+  // If clicked directly on a named element or a button inside a named container, choose the deeper one
+  let chosen: HTMLElement | null = null;
+  let fallbackArea: ThemeAreaKey = 'card';
+
+  if (btnEl && root.contains(btnEl)) {
+    chosen = btnEl;
+    fallbackArea = 'button';
+  } else if (inputEl && root.contains(inputEl)) {
+    chosen = inputEl;
+    fallbackArea = 'card';
+  } else if (headingEl && root.contains(headingEl)) {
+    chosen = headingEl;
+    fallbackArea = 'header';
+  } else if (namedEl && root.contains(namedEl)) {
+    chosen = namedEl;
+    fallbackArea = namedEl.tagName.toLowerCase() === 'button' ? 'button' : 'card';
+  } else {
+    for (const c of candidates) {
+      if (c.el && root.contains(c.el)) {
+        chosen = c.el;
+        fallbackArea = c.area;
+        break;
+      }
+    }
+  }
+
+  // Fallback to the clicked div itself if it has background/border styling or direct children
+  if (!chosen && root.contains(rawTarget)) {
+    chosen = rawTarget;
+    fallbackArea = 'pageBg';
+  }
+
+  if (!chosen) return null;
+
+  const colorId = chosen.getAttribute('data-color-id');
+  if (colorId) {
+    return {
+      key: `id:${colorId}`,
+      label: describeElement(chosen, fallbackArea),
+      fallbackArea,
+    };
+  }
+
+  const relSel = buildRelativeSelector(chosen, root);
+  if (!relSel) return null;
+
+  return {
+    key: `sel:${relSel}`,
+    label: describeElement(chosen, fallbackArea),
+    fallbackArea,
+  };
+}
+
 export function getAreaInlineStyle(
   themeMap: AppThemeMap,
   page: NavTab,
@@ -131,6 +309,7 @@ export function getAreaInlineStyle(
 }
 
 const LOCAL_KEY = 'ditib_burscheid_theme_v1';
+const LOCAL_ELEMENTS_KEY = 'ditib_burscheid_element_theme_v1';
 
 export function loadLocalTheme(): AppThemeMap {
   try {
@@ -146,6 +325,25 @@ export function loadLocalTheme(): AppThemeMap {
 export function saveLocalTheme(map: AppThemeMap): void {
   try {
     localStorage.setItem(LOCAL_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadLocalElementTheme(): AppElementThemeMap {
+  try {
+    const raw = localStorage.getItem(LOCAL_ELEMENTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalElementTheme(map: AppElementThemeMap): void {
+  try {
+    localStorage.setItem(LOCAL_ELEMENTS_KEY, JSON.stringify(map));
   } catch {
     // Ignore storage quota errors
   }

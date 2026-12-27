@@ -118,37 +118,36 @@ const REQUEST_ROLE_OPTIONS: Array<{
     key: 'member',
     icon: UserCheck,
     labels: { tr: 'Üye', de: 'Mitglied', ar: 'عضو' },
-    defaultPages: ['board', 'qibla', 'gallery', 'association', 'profile'],
+    defaultPages: ['members'],
   },
   {
     key: 'manager',
     icon: Users,
     labels: { tr: 'Yönetici', de: 'Vorstand', ar: 'إداري' },
-    defaultPages: ['board', 'qibla', 'vorstand', 'gallery', 'members', 'association', 'profile'],
+    defaultPages: ['vorstand', 'audit', 'advisory', 'women', 'youth', 'members'],
   },
   {
     key: 'treasurer',
     icon: Wallet,
     labels: { tr: 'Kasa', de: 'Kasse', ar: 'الصندوق' },
-    defaultPages: ['board', 'qibla', 'members', 'kasse', 'reports', 'association', 'profile'],
+    defaultPages: ['kasse', 'members'],
   },
   {
     key: 'admin',
     icon: Shield,
     labels: { tr: 'Admin', de: 'Admin', ar: 'أدمن' },
-    defaultPages: ['home', 'board', 'qibla', 'vorstand', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'],
+    defaultPages: ['vorstand', 'audit', 'advisory', 'women', 'youth', 'kasse', 'members'],
   },
 ];
 
 const REQUESTABLE_PAGES: Array<{ key: PermissionPage; labels: Record<Language, string> }> = [
-  { key: 'board', labels: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'لوحة الإعلانات' } },
-  { key: 'qibla', labels: { tr: 'Kıble & Vakitler', de: 'Qibla & Zeiten', ar: 'القبلة والمواقيت' } },
-  { key: 'vorstand', labels: { tr: 'Yönetim Kurulu', de: 'Vorstand', ar: 'الإدارة' } },
-  { key: 'gallery', labels: { tr: 'Resim Galerisi', de: 'Galerie', ar: 'المعرض' } },
-  { key: 'members', labels: { tr: 'Üye Listesi', de: 'Mitglieder', ar: 'الأعضاء' } },
-  { key: 'kasse', labels: { tr: 'Kasa', de: 'Kasse', ar: 'الصندوق' } },
-  { key: 'reports', labels: { tr: 'Mali Raporlar / PDF', de: 'Finanzamt / PDF', ar: 'التقارير الضريبية / PDF' } },
-  { key: 'association', labels: { tr: 'Dernek Bilgileri', de: 'Verein', ar: 'الجمعية' } },
+  { key: 'vorstand', labels: { tr: 'Yönetici', de: 'Yönetici', ar: 'إداري' } },
+  { key: 'audit', labels: { tr: 'Denetleme', de: 'Denetleme', ar: 'الرقابة' } },
+  { key: 'advisory', labels: { tr: 'Danışma', de: 'Danışma', ar: 'المجلس الاستشاري' } },
+  { key: 'women', labels: { tr: 'Kadın Kolları', de: 'Kadın Kolları', ar: 'فرع النساء' } },
+  { key: 'youth', labels: { tr: 'Gençlik Kolları', de: 'Gençlik Kolları', ar: 'فرع الشباب' } },
+  { key: 'kasse', labels: { tr: 'Kasse', de: 'Kasse', ar: 'الصندوق' } },
+  { key: 'members', labels: { tr: 'Mitglieder', de: 'Mitglieder', ar: 'الأعضاء' } },
 ];
 
 export function formatRoleLabel(role: string | undefined, lang: Language): string {
@@ -208,7 +207,7 @@ export function RoleLoginModal({
   const [showReqPassword, setShowReqPassword] = useState(false);
   const [showReqConfirmPassword, setShowReqConfirmPassword] = useState(false);
   const [reqNote, setReqNote] = useState('');
-  const [reqPages, setReqPages] = useState<PermissionPage[]>(['board', 'qibla', 'gallery', 'association', 'profile']);
+  const [reqPages, setReqPages] = useState<PermissionPage[]>(['members']);
   const [reqSent, setReqSent] = useState(false);
   const [previewRequestForm, setPreviewRequestForm] = useState(false);
 
@@ -665,6 +664,13 @@ export function RoleLoginModal({
                   </>
                 ) : (
                   <>
+                    {mode === 'login' && selectedRole === 'developer' && (
+                      <div className="rounded-xl bg-[#F8F9FA] border border-[#E2E5E9] px-3.5 py-2.5 text-[11px] text-[#525B68] leading-relaxed">
+                        {lang === 'de'
+                          ? 'Entwickler-Login unterstützt Google oder E-Mail & Passwort. Falls Ihr Konto bisher nur über Google genutzt wurde oder E-Mail/Passwort in Firebase noch deaktiviert ist, aktivieren Sie E-Mail/Passwort in der Firebase Console (Authentication → Sign-in method) und nutzen Sie „Passwort vergessen?“, um ein Passwort zu setzen.'
+                          : 'Entwickler girişinde hem Google hem E-Posta & Parola kullanabilirsiniz. E-posta/Parola ile giriş çalışmıyorsa Firebase Console → Authentication → Sign-in method bölümünden Email/Password sağlayıcısını etkinleştirip "Parolamı unuttum?" ile parola tanımlayın.'}
+                      </div>
+                    )}
                     <div>
                       <label className="block text-xs font-medium text-[#525B68] mb-1">
                         {lang === 'de'

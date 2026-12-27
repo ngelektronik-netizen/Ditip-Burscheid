@@ -204,7 +204,127 @@ export function buildDefaultCommittees(lang: Language, chairmanName = ''): Commi
         'المشورة في المشاريع الاجتماعية والثقافية والتعليمية.',
       ),
     },
+
+    // Kadın Kolları Vorstand (Frauen Vorstand)
+    {
+      id: 'wvor_baskan',
+      group: 'women_board',
+      roleTitle: role('Kadın Kolları Başkanı', 'Vorsitzende Frauenabteilung', 'رئيسة فرع النساء'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Kadın kolları çalışmalarının yönetimi ve koordinasyonu.',
+        'Leitung und Koordination der Frauenabteilung.',
+        'إدارة وتنسيق أنشطة فرع النساء.',
+      ),
+    },
+    {
+      id: 'wvor_baskanyrd',
+      group: 'women_board',
+      roleTitle: role('Kadın Kolları Başkan Yardımcısı', 'Stellv. Vorsitzende Frauen', 'نائبة رئيسة فرع النساء'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Başkana vekâlet eder, program ve satış çalışmalarını koordine eder.',
+        'Vertritt die Vorsitzende und koordiniert Programme & Verkauf.',
+        'تنوب عن الرئيسة وتنسق البرامج والمبيعات.',
+      ),
+    },
+    {
+      id: 'wvor_yonetici1',
+      group: 'women_board',
+      roleTitle: role('Kadın Kolları Yöneticisi', 'Vorstandsmitglied Frauen', 'عضوة إدارة فرع النساء'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Kermes, eğitim, sohbet ve dayanışma organizasyonları.',
+        'Mitarbeit bei Kermes, Bildung, Begegnung und Sozialarbeit.',
+        'المشاركة في الأنشطة التعليمية والاجتماعية والخيرية.',
+      ),
+    },
+    {
+      id: 'wvor_yonetici2',
+      group: 'women_board',
+      roleTitle: role('Kadın Kolları Yöneticisi', 'Vorstandsmitglied Frauen', 'عضوة إدارة فرع النساء'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Kermes, eğitim, sohbet ve dayanışma organizasyonları.',
+        'Mitarbeit bei Kermes, Bildung, Begegnung und Sozialarbeit.',
+        'المشاركة في الأنشطة التعليمية والاجتماعية والخيرية.',
+      ),
+    },
+
+    // Gençlik Kolları Vorstand (Jugend Vorstand)
+    {
+      id: 'yvor_baskan',
+      group: 'youth_board',
+      roleTitle: role('Gençlik Kolları Başkanı', 'Vorsitzender Jugendabteilung', 'رئيس فرع الشباب'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Gençlik kolları faaliyetlerinin yönetimi ve koordinasyonu.',
+        'Leitung und Koordination der Jugendabteilung.',
+        'إدارة وتنسيق أنشطة فرع الشباب.',
+      ),
+    },
+    {
+      id: 'yvor_baskanyrd',
+      group: 'youth_board',
+      roleTitle: role('Gençlik Kolları Başkan Yardımcısı', 'Stellv. Vorsitzender Jugend', 'نائب رئيس فرع الشباب'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Başkana vekâlet eder, gençlik etkinlik ve projelerini koordine eder.',
+        'Vertritt den Vorsitzenden und koordiniert Jugendprojekte.',
+        'ينوب عن الرئيس وينسق مشاريع الشباب.',
+      ),
+    },
+    {
+      id: 'yvor_yonetici1',
+      group: 'youth_board',
+      roleTitle: role('Gençlik Kolları Yöneticisi', 'Vorstandsmitglied Jugend', 'عضو إدارة فرع الشباب'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Spor, eğitim, gezi ve gençlik buluşmalarının düzenlenmesi.',
+        'Organisation von Sport, Bildung, Ausflügen und Jugendtreffen.',
+        'تنظيم الرياضة والتعليم والرحلات ولقاءات الشباب.',
+      ),
+    },
+    {
+      id: 'yvor_yonetici2',
+      group: 'youth_board',
+      roleTitle: role('Gençlik Kolları Yöneticisi', 'Vorstandsmitglied Jugend', 'عضو إدارة فرع الشباب'),
+      fullName: '',
+      phone: '',
+      email: '',
+      duties: role(
+        'Spor, eğitim, gezi ve gençlik buluşmalarının düzenlenmesi.',
+        'Organisation von Sport, Bildung, Ausflügen und Jugendtreffen.',
+        'تنظيم الرياضة والتعليم والرحلات ولقاءات الشباب.',
+      ),
+    },
   ];
+}
+
+export function ensureBranchBoardsPresent(list: CommitteeMember[], lang: Language): CommitteeMember[] {
+  const defaults = buildDefaultCommittees(lang);
+  const next = [...list];
+  if (!next.some((m) => m.group === 'women_board')) {
+    next.push(...defaults.filter((m) => m.group === 'women_board'));
+  }
+  if (!next.some((m) => m.group === 'youth_board')) {
+    next.push(...defaults.filter((m) => m.group === 'youth_board'));
+  }
+  return next;
 }
 
 export function loadCommittees(lang: Language, chairmanName = ''): CommitteeMember[] {
@@ -212,7 +332,9 @@ export function loadCommittees(lang: Language, chairmanName = ''): CommitteeMemb
     const raw = localStorage.getItem(COMMITTEES_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as CommitteeMember[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return ensureBranchBoardsPresent(parsed, lang);
+      }
     }
   } catch {
     // ignore corrupt storage
@@ -307,6 +429,52 @@ const SECTION_META: Record<
       tr: 'Danışma Yöneticisi',
       de: 'Beiratsmitglied',
       ar: 'عضو المجلس الاستشاري',
+    },
+  },
+  women_board: {
+    icon: Users,
+    title: {
+      tr: 'Kadın Kolları Vorstand (Frauen Vorstand)',
+      de: 'Frauen Vorstand',
+      ar: 'إدارة فرع النساء',
+    },
+    subtitle: {
+      tr: 'Kadın kolları başkanı, başkan yardımcısı ve yöneticileri.',
+      de: 'Vorsitzende, Stellvertreterin und Vorstandsmitglieder der Frauenabteilung.',
+      ar: 'رئيسة ونائبة وأعضاء إدارة فرع النساء.',
+    },
+    addLabel: {
+      tr: 'Kadın Kolları Yöneticisi Ekle',
+      de: 'Frauen-Vorstand hinzufügen',
+      ar: 'إضافة عضوة إدارة',
+    },
+    defaultRole: {
+      tr: 'Kadın Kolları Yöneticisi',
+      de: 'Vorstandsmitglied Frauen',
+      ar: 'عضوة إدارة فرع النساء',
+    },
+  },
+  youth_board: {
+    icon: Users,
+    title: {
+      tr: 'Gençlik Kolları Vorstand (Jugend Vorstand)',
+      de: 'Gençlik Kolları Vorstand (Jugend)',
+      ar: 'إدارة فرع الشباب',
+    },
+    subtitle: {
+      tr: 'Gençlik kolları başkanı, başkan yardımcısı ve yöneticileri.',
+      de: 'Vorsitzender, Stellvertreter und Vorstandsmitglieder der Jugendabteilung.',
+      ar: 'رئيس ونائب وأعضاء إدارة فرع الشباب.',
+    },
+    addLabel: {
+      tr: 'Gençlik Kolları Yöneticisi Ekle',
+      de: 'Jugend-Vorstand hinzufügen',
+      ar: 'إضافة عضو إدارة',
+    },
+    defaultRole: {
+      tr: 'Gençlik Kolları Yöneticisi',
+      de: 'Vorstandsmitglied Jugend',
+      ar: 'عضو إدارة فرع الشباب',
     },
   },
 };
@@ -418,7 +586,7 @@ export function CommitteesPage({
 
   const groups: CommitteeGroup[] = groupOrder?.length
     ? groupOrder
-    : ['board', 'audit', 'advisory'];
+    : ['board', 'audit', 'advisory', 'women_board', 'youth_board'];
 
   return (
     <div className="space-y-8">
@@ -626,6 +794,8 @@ export function CommitteesPage({
                     <option value="board">{SECTION_META.board.title[lang]}</option>
                     <option value="audit">{SECTION_META.audit.title[lang]}</option>
                     <option value="advisory">{SECTION_META.advisory.title[lang]}</option>
+                    <option value="women_board">{SECTION_META.women_board.title[lang]}</option>
+                    <option value="youth_board">{SECTION_META.youth_board.title[lang]}</option>
                   </select>
                 </div>
               </div>
