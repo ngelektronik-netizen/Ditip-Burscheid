@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Download, FileDown, FileSpreadsheet, FileText, Printer, Upload, X } from 'lucide-react';
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
+import { isIncludedInFinanzamt } from '../lib/finance';
 import {
   amountToGermanWords,
   formatCurrency,
@@ -186,13 +187,29 @@ export function ReportsPage({
 
   const periodTxs = useMemo(() => {
     return transactions
-      .filter((tx) => tx.year === year)
+      .filter((tx) => tx.year === year && isIncludedInFinanzamt(tx))
       .filter((tx) => (monthFilter === 'all' ? true : tx.month === monthFilter));
   }, [transactions, year, monthFilter]);
 
+  const excludedTxIds = useMemo(() => {
+    const ids = new Set<string>();
+    transactions.forEach((tx) => {
+      if (tx.year === year && !isIncludedInFinanzamt(tx)) {
+        ids.add(tx.id);
+      }
+    });
+    return ids;
+  }, [transactions, year]);
+
   const periodReceipts = useMemo(
-    () => receipts.filter((r) => r.year === year),
-    [receipts, year],
+    () =>
+      receipts.filter(
+        (r) =>
+          r.year === year &&
+          (!r.transactionId || !excludedTxIds.has(r.transactionId)) &&
+          r.category !== 'canteen_expense',
+      ),
+    [receipts, year, excludedTxIds],
   );
 
   const eurSummary = useMemo(() => {
@@ -208,7 +225,7 @@ export function ReportsPage({
       .reduce((s, x) => s + x.amount, 0);
 
     const zweck = inc
-      .filter((x) => x.category === 'tea_house' || x.category === 'kermes_sales')
+      .filter((x) => x.category === 'kermes_sales')
       .reduce((s, x) => s + x.amount, 0);
 
     const totalIn = inc.reduce((s, x) => s + x.amount, 0);

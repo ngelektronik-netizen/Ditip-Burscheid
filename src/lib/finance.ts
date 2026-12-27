@@ -42,18 +42,19 @@ export function getTxLedgerScope(tx: CashTransaction): LedgerScope | null {
 }
 
 /**
- * Determines whether a transaction belongs in Finanzamt / Steuererklärung:
- * - Any entry created in the `Finanz` page (tagged `[FINANZ]`) -> INCLUDED.
+ * Determines whether a transaction belongs in Finanzamt / Steuererklärung & Vergi/PDF:
+ * - Çay Ocağı / Teehaus entries (`tea_house`, `canteen_expense`) -> ALWAYS EXCLUDED.
+ * - Any entry created in the `Kasse` page (tagged `[KASSE]`) -> ALWAYS EXCLUDED.
  * - Any auto-included member dues entry from `Üye Aidat Takibi` -> INCLUDED.
- * - Any entry created in the `Kasse` page (tagged `[KASSE]`) -> EXCLUDED.
- * - Legacy untagged entries -> included unless they are Teehaus/Çay Ocağı.
+ * - Any non-Teehaus entry created in the `Finanz` page (tagged `[FINANZ]`) -> INCLUDED.
+ * - Legacy untagged non-Teehaus entries -> INCLUDED.
  */
 export function isIncludedInFinanzamt(tx: CashTransaction): boolean {
+  if (tx.category === 'tea_house' || tx.category === 'canteen_expense') return false;
   if (isSyntheticDuesTx(tx)) return true;
   const scope = getTxLedgerScope(tx);
   if (scope === 'kasse') return false;
-  if (scope === 'finanz') return true;
-  return tx.category !== 'tea_house' && tx.category !== 'canteen_expense';
+  return true;
 }
 
 /**

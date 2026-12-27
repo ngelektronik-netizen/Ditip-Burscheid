@@ -465,6 +465,9 @@ export function HomePage({
                     {t.phoneLabel}: {config.phone}
                   </a>
                 </span>
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums" dir="ltr">
+                  Fax: 02174 8966747
+                </span>
                 {config.publicEmail?.trim() && (
                   <span className="inline-flex items-center gap-1.5" dir="ltr">
                     <Mail className="w-4 h-4 shrink-0 text-[#E3010B]" />
@@ -1129,6 +1132,12 @@ export function HomePage({
                   <a href={`tel:${config.phone.replace(/\s+/g, '')}`} className="hover:text-[#E3010B]">
                     {config.phone}
                   </a>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs opacity-70">Fax</dt>
+                <dd className="font-mono font-medium mt-0.5 tabular-nums" dir="ltr">
+                  02174 8966747
                 </dd>
               </div>
               {config.publicEmail && (

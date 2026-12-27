@@ -36,6 +36,7 @@ import {
   type CashTransaction,
   EXPENSE_CATEGORIES,
   getDefaultAccountCode,
+  getKontenklasseCode,
   INCOME_CATEGORIES,
   type KasseSubTab,
   type Language,
@@ -46,6 +47,7 @@ import {
   type PrivateConfig,
   type PublicConfig,
   type ReceiptRecord,
+  resolveKontenInfo,
   SKR_ACCOUNTS,
   type TransactionCategory,
   type TransactionType,
@@ -238,6 +240,7 @@ export function KassePage({
   const [submitting, setSubmitting] = useState(false);
   const [teaOptions, setTeaOptions] = useState<string[]>(() => loadTeaOptions());
   const [newTeaOption, setNewTeaOption] = useState('');
+  const [finanzamtKlasseFilter, setFinanzamtKlasseFilter] = useState<string>('all');
 
   const handleAddTeaOption = () => {
     const clean = newTeaOption.trim().slice(0, 60);
@@ -415,7 +418,10 @@ export function KassePage({
       memberId: isTea ? undefined : memberId || undefined,
       notes: tagNotesWithLedger(notes.trim(), ledgerScope),
       receiptNo: receiptNo.trim(),
-      accountCode: isTea ? undefined : accountCode || getDefaultAccountCode(category),
+      accountCode:
+        isTea && !isFinanz
+          ? undefined
+          : resolveKontenInfo(category, accountCode || getDefaultAccountCode(category)).sachkonto,
     };
 
     const attachedReceipt = modalType === 'expense' ? draftReceipt : null;
@@ -734,7 +740,7 @@ export function KassePage({
     });
     const skrRows = SKR_ACCOUNTS.map((acc) => {
       const aTxs = included.filter(
-        (tx) => (tx.accountCode || getDefaultAccountCode(tx.category)) === acc.code,
+        (tx) => getKontenklasseCode(tx.accountCode, tx.category) === acc.code,
       );
       const income = aTxs.filter((tx) => tx.type === 'income').reduce((s, x) => s + x.amount, 0);
       const expense = aTxs.filter((tx) => tx.type === 'expense').reduce((s, x) => s + x.amount, 0);
@@ -745,9 +751,13 @@ export function KassePage({
     type GroupedEntry = {
       id: string;
       date: string;
-      accountCode: string;
+      kontenklasse: string;
+      kontenklasseRange: string;
+      sachkonto: string;
+      kostenartLabel: string;
+      kostengruppeLabel: string;
+      kostenkategorieLabel: string;
       type: TransactionType;
-      categoryLabel: string;
       personLabel: string;
       amount: number;
       monthCount?: number;
@@ -794,12 +804,17 @@ export function KassePage({
           });
         }
       } else {
+        const info = resolveKontenInfo(tx.category, tx.accountCode);
         otherRows.push({
           id: tx.id,
           date: tx.date,
-          accountCode: tx.accountCode || getDefaultAccountCode(tx.category),
+          kontenklasse: info.kontenklasse,
+          kontenklasseRange: info.kontenklasseRange,
+          sachkonto: info.sachkonto,
+          kostenartLabel: lang === 'de' ? info.kostenartDe : info.kostenartTr,
+          kostengruppeLabel: lang === 'de' ? info.kostengruppeDe : info.kostengruppeTr,
+          kostenkategorieLabel: lang === 'de' ? info.kostenkategorieDe : info.kostenkategorieTr,
           type: tx.type,
-          categoryLabel: t.txCategories[tx.category],
           personLabel:
             [tx.personName, tx.description, stripLedgerTag(tx.notes)]
               .filter(Boolean)
@@ -811,26 +826,33 @@ export function KassePage({
 
     const groupedDuesRows: GroupedEntry[] = Array.from(memberDuesMap.values())
       .sort((a, b) => a.personName.localeCompare(b.personName, 'tr', { sensitivity: 'base' }))
-      .map((g) => ({
-        id: `grp_dues_${g.memberKey}`,
-        date: g.latestDate,
-        accountCode: '2000',
-        type: 'income',
-        categoryLabel:
-          g.hasBank && g.hasCash
-            ? lang === 'de'
-              ? 'Beitrag (Bar/Bank)'
-              : 'Elden / Banka Aidat'
-            : g.hasBank
-            ? t.txCategories.contribution_bank
-            : t.txCategories.contribution_cash,
-        personLabel:
-          lang === 'de'
-            ? `${g.personName} · ${g.count} Monat(e) Gesamt`
-            : `${g.personName} · ${g.count} ay toplam aidat`,
-        amount: Math.round(g.amount * 100) / 100,
-        monthCount: g.count,
-      }));
+      .map((g) => {
+        const info = resolveKontenInfo(g.hasBank && !g.hasCash ? 'contribution_bank' : 'contribution_cash');
+        return {
+          id: `grp_dues_${g.memberKey}`,
+          date: g.latestDate,
+          kontenklasse: info.kontenklasse,
+          kontenklasseRange: info.kontenklasseRange,
+          sachkonto: g.hasBank && g.hasCash ? '2110/2120' : info.sachkonto,
+          kostenartLabel:
+            g.hasBank && g.hasCash
+              ? lang === 'de'
+                ? 'Mitgliedsbeitrag (Bar/Bank)'
+                : 'Üye Aidatı (Elden/Banka)'
+              : lang === 'de'
+              ? info.kostenartDe
+              : info.kostenartTr,
+          kostengruppeLabel: lang === 'de' ? info.kostengruppeDe : info.kostengruppeTr,
+          kostenkategorieLabel: lang === 'de' ? info.kostenkategorieDe : info.kostenkategorieTr,
+          type: 'income',
+          personLabel:
+            lang === 'de'
+              ? `${g.personName} · ${g.count} Monat(e) Gesamt`
+              : `${g.personName} · ${g.count} ay toplam aidat`,
+          amount: Math.round(g.amount * 100) / 100,
+          monthCount: g.count,
+        };
+      });
 
     otherRows.sort((a, b) => b.date.localeCompare(a.date));
     const displayRows = [...groupedDuesRows, ...otherRows];
@@ -848,7 +870,14 @@ export function KassePage({
       totalOut,
       net: totalIn - totalOut,
     };
-  }, [unifiedYearTxs, lang, t.txCategories]);
+  }, [unifiedYearTxs, lang]);
+
+  const filteredFinanzamtRows = useMemo(() => {
+    if (finanzamtKlasseFilter === 'all') return finanzamtSummary.displayRows;
+    return finanzamtSummary.displayRows.filter(
+      (r) => r.kontenklasse === finanzamtKlasseFilter,
+    );
+  }, [finanzamtSummary.displayRows, finanzamtKlasseFilter]);
 
   const handlePrintKasse = async (mode: KasseCustomPdfMode) => {
     setPrintOpen(false);
@@ -1603,17 +1632,50 @@ export function KassePage({
           </div>
 
           <div className="border-t border-[#E2E5E9]">
-            <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9]">
-              <h3 className="text-xs sm:text-sm font-bold text-[#0B2D59]">
-                Kontonummern-Übersicht (SKR · {lang === 'de' ? 'ohne Teehaus' : 'Çay Ocağı hariç'})
-              </h3>
+            <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-[#0B2D59]">
+                  {lang === 'de'
+                    ? 'Kontenrahmen / Kontenklasse-Übersicht (SKR 49)'
+                    : 'Kontenrahmen / Kontenklasse Özeti (Hesap Planı · SKR 49)'}
+                </h3>
+                <p className="text-[11px] text-[#525B68] mt-0.5">
+                  {lang === 'de'
+                    ? 'Automatische Zuordnung nach Kontenklasse (2000–, 6000–, 8000– …). Zeile anklicken zum Filtern.'
+                    : 'İşlemler otomatik olarak Kontenklasse (2000–, 6000–, 8000– …) sınıfına ayrılır. Filtrelemek için satıra tıklayın.'}
+                </p>
+              </div>
+              {finanzamtKlasseFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setFinanzamtKlasseFilter('all')}
+                  className="text-xs font-semibold text-[#E3010B] hover:underline cursor-pointer"
+                >
+                  {lang === 'de' ? 'Filter aufheben' : 'Tüm Sınıfları Göster'}
+                </button>
+              )}
             </div>
+
+            <div className="px-5 sm:px-6 py-2.5 bg-[#EFF6FF]/60 border-b border-[#E2E5E9] flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#1E3A8A]">
+              <span><strong>Kontenrahmen</strong> = Hesap planı</span>
+              <span><strong>Kontenklasse</strong> = Hesap sınıfı</span>
+              <span><strong>Sachkontennummer</strong> = Muhasebe hesap no.</span>
+              <span><strong>Kostenart</strong> = Masraf türü</span>
+              <span><strong>Kostengruppe</strong> = Masraf grubu</span>
+              <span><strong>Kostenkategorie</strong> = Masraf kategorisi</span>
+            </div>
+
             <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse min-w-[520px]">
+              <table className="w-full text-sm border-collapse min-w-[680px]">
                 <thead>
                   <tr className="bg-white border-b border-[#E2E5E9] text-xs font-semibold text-[#525B68]">
-                    <th className="py-2.5 px-4 text-start w-24">Kontonummer</th>
-                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Kategorie' : 'Kategori'}</th>
+                    <th className="py-2.5 px-4 text-start w-28">Kontenklasse</th>
+                    <th className="py-2.5 px-3 text-start">
+                      {lang === 'de' ? 'Kostenkategorie / Bereich' : 'Kostenkategorie (Masraf Kategorisi)'}
+                    </th>
+                    <th className="py-2.5 px-3 text-start">
+                      {lang === 'de' ? 'Kostengruppe' : 'Kostengruppe (Masraf Grubu)'}
+                    </th>
                     <th className="py-2.5 px-3 text-center">{lang === 'de' ? 'Anzahl' : 'Adet'}</th>
                     <th className="py-2.5 px-3 text-end">{t.incomeTitle}</th>
                     <th className="py-2.5 px-3 text-end">{t.expenseTitle}</th>
@@ -1621,70 +1683,128 @@ export function KassePage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E5E9]">
-                  {finanzamtSummary.skrRows.map((row) => (
-                    <tr key={row.code} className="hover:bg-[#F8F9FA]">
-                      <td className="py-2 px-4 font-mono text-xs font-bold text-[#0B2D59] tabular-nums">
-                        {row.range}
-                      </td>
-                      <td className="py-2 px-3 text-xs text-[#14181F]">{row.label}</td>
-                      <td className="py-2 px-3 text-center font-mono text-xs text-[#525B68] tabular-nums">
-                        {row.count}
-                      </td>
-                      <td className="py-2 px-3 text-end font-mono text-xs text-[#15803D] tabular-nums">
-                        +{formatCurrency(row.income, lang)}
-                      </td>
-                      <td className="py-2 px-3 text-end font-mono text-xs text-[#B91C1C] tabular-nums">
-                        -{formatCurrency(row.expense, lang)}
-                      </td>
-                      <td className="py-2 px-4 text-end font-mono text-xs font-semibold text-[#14181F] tabular-nums">
-                        {formatCurrency(row.net, lang)}
-                      </td>
-                    </tr>
-                  ))}
+                  {finanzamtSummary.skrRows.map((row) => {
+                    const isSelected = finanzamtKlasseFilter === row.code;
+                    return (
+                      <tr
+                        key={row.code}
+                        onClick={() =>
+                          setFinanzamtKlasseFilter((prev) => (prev === row.code ? 'all' : row.code))
+                        }
+                        className={`cursor-pointer transition-colors ${
+                          isSelected ? 'bg-[#EFF6FF]' : 'hover:bg-[#F8F9FA]'
+                        }`}
+                      >
+                        <td className="py-2 px-4 font-mono text-xs font-bold text-[#0B2D59] tabular-nums whitespace-nowrap">
+                          {row.range}
+                        </td>
+                        <td className="py-2 px-3 text-xs text-[#14181F]">
+                          <span className="font-semibold">{row.label}</span>
+                          {lang !== 'de' && (
+                            <span className="block text-[11px] text-[#525B68]">{row.labelTr}</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-xs text-[#525B68]">
+                          {lang === 'de' ? row.kostengruppeDe : row.kostengruppeTr}
+                        </td>
+                        <td className="py-2 px-3 text-center font-mono text-xs text-[#525B68] tabular-nums">
+                          {row.count}
+                        </td>
+                        <td className="py-2 px-3 text-end font-mono text-xs text-[#15803D] tabular-nums">
+                          +{formatCurrency(row.income, lang)}
+                        </td>
+                        <td className="py-2 px-3 text-end font-mono text-xs text-[#B91C1C] tabular-nums">
+                          -{formatCurrency(row.expense, lang)}
+                        </td>
+                        <td className="py-2 px-4 text-end font-mono text-xs font-semibold text-[#14181F] tabular-nums">
+                          {formatCurrency(row.net, lang)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </div>
           <div className="border-t border-[#E2E5E9]">
-            <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9] flex items-center justify-between gap-2">
-              <h3 className="text-xs sm:text-sm font-bold text-[#0B2D59]">
-                {lang === 'de'
-                  ? 'Einzelbuchungen & Mitgliedsbeiträge'
-                  : 'Dahil Edilen İşlemler ve Aidatlar'}
-              </h3>
-              <span className="text-xs font-mono text-[#525B68] tabular-nums">
-                {finanzamtSummary.displayRows.length}
-              </span>
+            <div className="px-5 sm:px-6 py-3 bg-[#F8F9FA] border-b border-[#E2E5E9] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs sm:text-sm font-bold text-[#0B2D59]">
+                  {lang === 'de'
+                    ? 'Einzelbuchungen & Mitgliedsbeiträge'
+                    : 'Dahil Edilen İşlemler ve Aidatlar'}
+                </h3>
+                <span className="text-xs font-mono text-[#525B68] tabular-nums">
+                  ({filteredFinanzamtRows.length})
+                </span>
+              </div>
+              <select
+                value={finanzamtKlasseFilter}
+                onChange={(e) => setFinanzamtKlasseFilter(e.target.value)}
+                aria-label="Kontenklasse Filter"
+                className="px-2.5 py-1.5 text-xs bg-white border border-[#E2E5E9] rounded-lg text-[#14181F] font-medium"
+              >
+                <option value="all">
+                  {lang === 'de' ? 'Alle Kontenklassen' : 'Tüm Kontenklasse (Hesap Planı)'}
+                </option>
+                {SKR_ACCOUNTS.map((acc) => (
+                  <option key={acc.code} value={acc.code}>
+                    {acc.range} {acc.label}
+                  </option>
+                ))}
+              </select>
             </div>
-            {finanzamtSummary.displayRows.length === 0 ? (
+            {filteredFinanzamtRows.length === 0 ? (
               <p className="p-6 text-center text-xs text-[#525B68]">
                 {lang === 'de'
-                  ? 'Keine Buchungen oder bezahlten Mitgliedsbeiträge für dieses Jahr vorhanden.'
-                  : 'Bu yıl için kayıtlı işlem veya ödenmiş üye aidatı bulunamadı.'}
+                  ? 'Keine Buchungen oder bezahlten Mitgliedsbeiträge für diese Auswahl vorhanden.'
+                  : 'Bu seçim için kayıtlı işlem veya ödenmiş üye aidatı bulunamadı.'}
               </p>
             ) : (
-              <div className="overflow-x-auto max-h-80 overflow-y-auto">
-                <table className="w-full text-xs border-collapse min-w-[560px]">
+              <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                <table className="w-full text-xs border-collapse min-w-[820px]">
                   <thead className="sticky top-0 bg-white border-b border-[#E2E5E9] text-[#525B68]">
                     <tr>
                       <th className="py-2 px-4 text-start">{t.dateLabel}</th>
-                      <th className="py-2 px-3 text-start">Konto</th>
-                      <th className="py-2 px-3 text-start">{t.categoryLabel}</th>
-                      <th className="py-2 px-3 text-start">{lang === 'de' ? 'Mitglied / Beschreibung' : 'Üye / Açıklama'}</th>
+                      <th className="py-2 px-3 text-start">Kontenklasse</th>
+                      <th className="py-2 px-3 text-start">
+                        {lang === 'de' ? 'Sachkonto' : 'Sachkonto (Hesap No)'}
+                      </th>
+                      <th className="py-2 px-3 text-start">
+                        {lang === 'de' ? 'Kostenart' : 'Kostenart (Masraf Türü)'}
+                      </th>
+                      <th className="py-2 px-3 text-start">
+                        {lang === 'de' ? 'Kostengruppe' : 'Kostengruppe (Grup)'}
+                      </th>
+                      <th className="py-2 px-3 text-start">
+                        {lang === 'de' ? 'Kostenkategorie' : 'Kostenkategorie (Kategori)'}
+                      </th>
+                      <th className="py-2 px-3 text-start">
+                        {lang === 'de' ? 'Mitglied / Beschreibung' : 'Üye / Açıklama'}
+                      </th>
                       <th className="py-2 px-4 text-end">{t.amountLabel}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E5E9]">
-                    {finanzamtSummary.displayRows.slice(0, 200).map((row) => (
+                    {filteredFinanzamtRows.slice(0, 250).map((row) => (
                       <tr key={row.id} className="hover:bg-[#F8F9FA]">
                         <td className="py-2 px-4 font-mono text-[#525B68] whitespace-nowrap tabular-nums">
                           {formatDateDisplay(row.date, lang)}
                         </td>
-                        <td className="py-2 px-3 font-mono font-semibold text-[#0B2D59]">
-                          {row.accountCode}
+                        <td className="py-2 px-3 font-mono font-bold text-[#0B2D59] whitespace-nowrap">
+                          {row.kontenklasseRange}
                         </td>
-                        <td className="py-2 px-3 text-[#14181F]">
-                          {row.categoryLabel}
+                        <td className="py-2 px-3 font-mono font-semibold text-[#374151] whitespace-nowrap">
+                          {row.sachkonto}
+                        </td>
+                        <td className="py-2 px-3 text-[#14181F] font-medium">
+                          {row.kostenartLabel}
+                        </td>
+                        <td className="py-2 px-3 text-[#525B68]">
+                          {row.kostengruppeLabel}
+                        </td>
+                        <td className="py-2 px-3 text-[#525B68]">
+                          {row.kostenkategorieLabel}
                         </td>
                         <td className="py-2 px-3 text-[#525B68]">
                           {row.personLabel}
@@ -1857,19 +1977,42 @@ export function KassePage({
                 <>
                   <div>
                     <label className="block text-xs font-medium text-[#525B68] mb-1">
-                      Kontonummer (SKR · Finanzamt)
+                      Kontenrahmen / Kontenklasse (SKR 49)
                     </label>
                     <select
-                      value={accountCode}
+                      value={getKontenklasseCode(accountCode, category)}
                       onChange={(e) => setAccountCode(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono"
                     >
                       {SKR_ACCOUNTS.map((acc) => (
                         <option key={acc.code} value={acc.code}>
-                          {acc.range} {acc.label}
+                          {acc.range} {acc.label} ({lang === 'de' ? acc.kostengruppeDe : acc.labelTr})
                         </option>
                       ))}
                     </select>
+                    {(() => {
+                      const preview = resolveKontenInfo(category, accountCode);
+                      return (
+                        <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#F8F9FA] border border-[#E2E5E9] text-[11px] text-[#525B68] flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span>
+                            <strong className="text-[#0B2D59]">Sachkonto:</strong>{' '}
+                            <span className="font-mono">{preview.sachkonto}</span>
+                          </span>
+                          <span>
+                            <strong className="text-[#0B2D59]">Kostenart:</strong>{' '}
+                            {lang === 'de' ? preview.kostenartDe : preview.kostenartTr}
+                          </span>
+                          <span>
+                            <strong className="text-[#0B2D59]">Kostengruppe:</strong>{' '}
+                            {lang === 'de' ? preview.kostengruppeDe : preview.kostengruppeTr}
+                          </span>
+                          <span>
+                            <strong className="text-[#0B2D59]">Kostenkategorie:</strong>{' '}
+                            {lang === 'de' ? preview.kostenkategorieDe : preview.kostenkategorieTr}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {modalType === 'income' && (

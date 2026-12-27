@@ -2,8 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   type CashTransaction,
-  getDefaultAccountCode,
-  getSkrAccountLabel,
+  getKontenklasseCode,
   INCOME_CATEGORIES,
   type Member,
   type MemberYearPayment,
@@ -11,6 +10,7 @@ import {
   type PrivateConfig,
   type PublicConfig,
   type ReceiptRecord,
+  resolveKontenInfo,
   SKR_ACCOUNTS,
 } from '../types';
 import { isIncludedInFinanzamt, stripLedgerTag } from './finance';
@@ -139,7 +139,7 @@ async function addPdfLetterhead(
   doc.setTextColor(70, 78, 90);
   doc.text(pdfSafe(publicConfig.legalName), 54, 22);
   doc.text(
-    pdfSafe(`${publicConfig.street}, ${publicConfig.postalCity} · Tel.: ${publicConfig.phone}`),
+    pdfSafe(`${publicConfig.street}, ${publicConfig.postalCity} · Tel.: ${publicConfig.phone} · Fax: 02174 8966747`),
     54,
     26.5,
   );
@@ -508,7 +508,7 @@ export async function generateMemberTaxPdf(
   doc.setFontSize(7.5);
   doc.setTextColor(125, 132, 142);
   doc.text(
-    pdfSafe(`${publicConfig.legalName} · ${publicConfig.street}, ${publicConfig.postalCity} · Tel. ${publicConfig.phone}`),
+    pdfSafe(`${publicConfig.legalName} · ${publicConfig.street}, ${publicConfig.postalCity} · Tel. ${publicConfig.phone} · Fax: 02174 8966747`),
     15,
     287,
   );
@@ -542,8 +542,9 @@ export async function generateSteuerberaterReportPdf(
     )}`,
   );
 
-  const incomes = transactions.filter((t) => t.type === 'income');
-  const expenses = transactions.filter((t) => t.type === 'expense');
+  const taxFiltered = transactions.filter((t) => isIncludedInFinanzamt(t));
+  const incomes = taxFiltered.filter((t) => t.type === 'income');
+  const expenses = taxFiltered.filter((t) => t.type === 'expense');
 
   const totalIncome = incomes.reduce((s, t) => s + t.amount, 0);
   const totalExpense = expenses.reduce((s, t) => s + t.amount, 0);
@@ -585,7 +586,7 @@ export async function generateSteuerberaterReportPdf(
 
   // Category Breakdown
   const catMap = new Map<string, { type: string; amount: number; count: number }>();
-  transactions.forEach((t) => {
+  taxFiltered.forEach((t) => {
     const cur = catMap.get(t.category) ?? { type: t.type, amount: 0, count: 0 };
     cur.amount += t.amount;
     cur.count += 1;
@@ -638,10 +639,10 @@ export async function generateSteuerberaterReportPdf(
     publicConfig,
     privateConfig,
     `Buchungsjournal (Einzelbuchungen) · ${periodLabel}`,
-    `Anzahl Buchungen: ${transactions.length} · Belege hinterlegt: ${receipts.length}`,
+    `Anzahl Buchungen: ${taxFiltered.length} · Belege hinterlegt: ${receipts.length}`,
   );
 
-  const sortedTxs = [...transactions].sort((a, b) => a.date.localeCompare(b.date));
+  const sortedTxs = [...taxFiltered].sort((a, b) => a.date.localeCompare(b.date));
   autoTable(doc, {
     startY: journalStart,
     margin: { left: 12, right: 12 },
@@ -1231,7 +1232,7 @@ export async function generateFinanzamtMonthlyPdf(
     skrTotals.set(acct.code, { income: 0, expense: 0, count: 0 });
   }
   for (const tx of filtered) {
-    const code = tx.accountCode || getDefaultAccountCode(tx.category);
+    const code = getKontenklasseCode(tx.accountCode, tx.category);
     const prev = skrTotals.get(code) || { income: 0, expense: 0, count: 0 };
     prev.count += 1;
     if (tx.type === 'income') prev.income += tx.amount;
@@ -1244,20 +1245,21 @@ export async function generateFinanzamtMonthlyPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.8);
   doc.setTextColor(20, 24, 31);
-  doc.text('Kontonummern-Uebersicht / SKR Kategorien (ohne Teehaus / Cay Ocagi)', 15, afterMonthY + 7);
+  doc.text('Kontenrahmen / Kontenklasse-Uebersicht (SKR 49)', 15, afterMonthY + 7);
 
   autoTable(doc, {
     startY: afterMonthY + 9.5,
     margin: { left: 15, right: 15 },
     theme: 'striped',
-    styles: { fontSize: 7.9, cellPadding: 1.9 },
+    styles: { fontSize: 7.5, cellPadding: 1.8 },
     headStyles: { fillColor: [200, 16, 24], textColor: [255, 255, 255] },
-    head: [['Kontonummer', 'Bereich / Kategorie', 'Anzahl', 'Einnahmen', 'Ausgaben', 'Saldo']],
+    head: [['Kontenklasse', 'Kostenkategorie / Bereich', 'Kostengruppe', 'Anzahl', 'Einnahmen', 'Ausgaben', 'Saldo']],
     body: SKR_ACCOUNTS.map((acct) => {
       const v = skrTotals.get(acct.code) || { income: 0, expense: 0, count: 0 };
       return [
         acct.range,
         pdfSafe(acct.label),
+        pdfSafe(acct.kostengruppeDe),
         String(v.count),
         pdfSafe(formatCurrencyPlain(v.income).replace('€', 'EUR')),
         pdfSafe(formatCurrencyPlain(v.expense).replace('€', 'EUR')),
@@ -1267,7 +1269,8 @@ export async function generateFinanzamtMonthlyPdf(
     foot: [
       [
         'Gesamt',
-        'Alle Bereiche (inkl. Mitgliedsbeitraege, ohne Teehaus)',
+        'Alle Kontenklassen',
+        '',
         String(filtered.length),
         pdfSafe(formatCurrencyPlain(grandIn).replace('€', 'EUR')),
         pdfSafe(formatCurrencyPlain(grandOut).replace('€', 'EUR')),
@@ -1338,15 +1341,17 @@ export async function generateFinanzamtMonthlyPdf(
       nonDues.push(tx);
     }
   }
-  const pdfDetailRows: Array<[string, string, string, string, string, string, string]> = [];
+  const pdfDetailRows: Array<[string, string, string, string, string, string, string, string]> = [];
   Array.from(duesGrouped.values())
     .sort((a, b) => a.name.localeCompare(b.name, 'tr'))
     .forEach((g) => {
+      const info = resolveKontenInfo(g.hasBank && !g.hasCash ? 'contribution_bank' : 'contribution_cash');
       pdfDetailRows.push([
         formatDateDisplay(g.date, 'de'),
-        '2000-',
-        'Ein',
-        g.hasBank && g.hasCash ? 'Beitrag (Bar/Bank)' : g.hasBank ? 'Beitrag (Bank)' : 'Beitrag (Bar)',
+        info.kontenklasseRange,
+        g.hasBank && g.hasCash ? '2110/2120' : info.sachkonto,
+        pdfSafe(g.hasBank && g.hasCash ? 'Mitgliedsbeitrag (Bar/Bank)' : info.kostenartDe),
+        pdfSafe(info.kostengruppeDe),
         pdfSafe(`${g.name} (${g.count} Monat(e) Gesamt)`),
         g.hasBank && g.hasCash ? 'Bar/Bank' : g.hasBank ? 'Bank' : 'Bar',
         pdfSafe(formatCurrencyPlain(g.amount).replace('€', 'EUR')),
@@ -1355,13 +1360,14 @@ export async function generateFinanzamtMonthlyPdf(
   [...nonDues]
     .sort((a, b) => a.date.localeCompare(b.date))
     .forEach((t) => {
-      const code = t.accountCode || getDefaultAccountCode(t.category);
+      const info = resolveKontenInfo(t.category, t.accountCode);
       pdfDetailRows.push([
         formatDateDisplay(t.date, 'de'),
-        pdfSafe(getSkrAccountLabel(code).split(' ')[0]),
-        t.type === 'income' ? 'Ein' : 'Aus',
-        pdfSafe(DE_CATEGORY_LABELS[t.category] || t.category),
-        pdfSafe([t.personName, t.description, stripLedgerTag(t.notes)].filter(Boolean).join(' · ').slice(0, 48)),
+        info.kontenklasseRange,
+        info.sachkonto,
+        pdfSafe(info.kostenartDe),
+        pdfSafe(info.kostengruppeDe),
+        pdfSafe([t.personName, t.description, stripLedgerTag(t.notes)].filter(Boolean).join(' · ').slice(0, 42)),
         t.paymentMethod === 'bank' ? 'Bank' : 'Bar',
         pdfSafe(`${t.type === 'expense' ? '-' : ''}${formatCurrencyPlain(t.amount).replace('€', 'EUR')}`),
       ]);
@@ -1372,20 +1378,20 @@ export async function generateFinanzamtMonthlyPdf(
     publicConfig,
     privateConfig,
     `Buchungen & Mitgliedsbeitraege ${year}`,
-    `Zusammengefasste Beitrags- und Belegliste fuer Steuerberater / Finanzamt · ${pdfDetailRows.length} Zeilen`,
+    `SKR 49 Kontenrahmen · ${pdfDetailRows.length} Zeilen`,
   );
 
   autoTable(doc, {
     startY: detailStart,
-    margin: { left: 10, right: 10 },
+    margin: { left: 8, right: 8 },
     theme: 'striped',
-    styles: { fontSize: 7.4, cellPadding: 1.8 },
+    styles: { fontSize: 6.9, cellPadding: 1.6 },
     headStyles: { fillColor: [20, 24, 31], textColor: [255, 255, 255] },
-    head: [['Datum', 'Konto', 'Art', 'Kategorie', 'Name / Beschreibung', 'Zahlung', 'Betrag']],
+    head: [['Datum', 'Klasse', 'Sachkonto', 'Kostenart', 'Kostengruppe', 'Name / Beschreibung', 'Zahlung', 'Betrag']],
     body:
       pdfDetailRows.length > 0
         ? pdfDetailRows
-        : [['-', '-', '-', 'Keine Buchungen vorhanden', '-', '-', '-']],
+        : [['-', '-', '-', 'Keine Buchungen vorhanden', '-', '-', '-', '-']],
   });
 
   doc.save(`Ditib-Burscheid-Finanzamt-Steuererklaerung-${year}.pdf`);

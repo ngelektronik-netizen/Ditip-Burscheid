@@ -4087,6 +4087,10 @@ export default function App() {
               {publicConfig.street}, {publicConfig.postalCity} · {t.phoneLabel}:{' '}
               <span className="font-mono tabular-nums" dir="ltr">
                 {publicConfig.phone}
+              </span>{' '}
+              · Fax:{' '}
+              <span className="font-mono tabular-nums" dir="ltr">
+                02174 8966747
               </span>
             </p>
           </div>
