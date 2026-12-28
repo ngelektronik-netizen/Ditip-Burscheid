@@ -409,6 +409,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "roleLabel", "online", "lastSeenMs", "updatedAt"]
+    },
+    "MemorialSettings": {
+      "title": "MemorialSettings",
+      "description": "Editable heading and subtitle for the Ahde Vefa memorial sub-page.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "updatedAt"]
+    },
+    "MemorialEntry": {
+      "title": "MemorialEntry",
+      "description": "Ahde Vefa memorial entry with portrait photo, full name, and year of passing.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "deathYear": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 300 },
+        "photoDataUrl": { "type": "string", "maxLength": 350000 },
+        "sortIndex": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "deathYear", "sortIndex", "updatedAt"]
     }
   },
   "firestore": {
@@ -470,7 +495,7 @@
     },
     "/appSettings/{docId}": {
       "schema": { "$ref": "#/entities/AppLayoutSettings" },
-      "description": "Public live app settings (layout ordering, active years, and home hero image)."
+      "description": "Public live app settings (layout ordering, active years, home hero image, and Ahde Vefa heading)."
     },
     "/committees/{memberId}": {
       "schema": { "$ref": "#/entities/CommitteeMember" },
@@ -479,6 +504,10 @@
     "/galleryPhotos/{photoId}": {
       "schema": { "$ref": "#/entities/GalleryPhoto" },
       "description": "Public photo gallery entries (one document per image)."
+    },
+    "/memorials/{memorialId}": {
+      "schema": { "$ref": "#/entities/MemorialEntry" },
+      "description": "Public Ahde Vefa memorial entries (portrait, name, year of passing)."
     },
     "/userPermissions/{permId}": {
       "schema": { "$ref": "#/entities/UserPermission" },

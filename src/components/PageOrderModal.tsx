@@ -49,6 +49,7 @@ const HOME_SUB_LABELS: Record<HomeSubTab, Record<Language, string>> = {
   religious: { tr: 'Dini Ay ve Günler', de: 'Religiöse Tage', ar: 'الأيام الدينية' },
   association: { tr: 'Dernek Faaliyetleri', de: 'Vereinsaktivitäten', ar: 'أنشطة الجمعية' },
   gallery: { tr: 'Resim Galerisi', de: 'Bildergalerie', ar: 'معرض الصور' },
+  memorial: { tr: 'Ahde Vefa', de: 'Ahde Vefa', ar: 'أهد وفا' },
 };
 
 const MEMBERS_SUB_LABELS: Record<MembersSubTab, Record<Language, string>> = {

@@ -6,6 +6,7 @@ import {
   Clock,
   Compass,
   Copy,
+  Flower2,
   ImagePlus,
   Images,
   Mail,
@@ -37,6 +38,8 @@ import type {
   GitHubSyncStatus,
   HomeSubTab,
   Language,
+  MemorialEntry,
+  MemorialSettings,
   NavTab,
   NotifyChannels,
   PrayerTimes,
@@ -47,6 +50,7 @@ import type {
 import { AssociationPage } from './AssociationPage';
 import { BoardPage } from './BoardPage';
 import { GalleryPage } from './GalleryPage';
+import { DEFAULT_MEMORIAL_SETTINGS, MemorialPage } from './MemorialPage';
 
 export type { HomeSubTab };
 
@@ -74,6 +78,8 @@ interface HomePageProps {
   announcements: Announcement[];
   events: CommunityEvent[];
   galleryPhotos: GalleryPhoto[];
+  memorialEntries?: MemorialEntry[];
+  memorialSettings?: MemorialSettings;
   syncLogs: SyncLog[];
   githubStatus: GitHubSyncStatus;
   themeMap: AppThemeMap;
@@ -81,6 +87,7 @@ interface HomePageProps {
   canEditBoard?: boolean;
   canEditAssociation?: boolean;
   canEditGallery?: boolean;
+  canEditMemorial?: boolean;
   heroMedia?: HomeHeroMedia | null;
   onChangeHeroMedia?: (next: HomeHeroMedia | null) => void;
   onNavigate?: (tab: NavTab) => void;
@@ -103,6 +110,9 @@ interface HomePageProps {
   onDownloadJsonBackup: () => void;
   onSeedPublicSamples: () => Promise<void>;
   onSaveGalleryPhotos: (next: GalleryPhoto[]) => void;
+  onSaveMemorialSettings?: (next: MemorialSettings) => Promise<void> | void;
+  onSaveMemorialEntry?: (entry: MemorialEntry) => Promise<void> | void;
+  onDeleteMemorialEntry?: (id: string) => Promise<void> | void;
   // External sub-tab routing & coloring
   initialSubTab?: HomeSubTab;
   subTabTrigger?: number;
@@ -121,7 +131,7 @@ function parseMinutes(hhmm: string): number {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-const SUB_TAB_ORDER: HomeSubTab[] = ['board', 'prayers', 'religious', 'association', 'gallery'];
+const SUB_TAB_ORDER: HomeSubTab[] = ['board', 'prayers', 'religious', 'association', 'gallery', 'memorial'];
 
 const SUB_TAB_META: Record<
   HomeSubTab,
@@ -147,6 +157,10 @@ const SUB_TAB_META: Record<
     icon: Images,
     label: { tr: 'Resim Galerisi', de: 'Bildergalerie', ar: 'معرض الصور' },
   },
+  memorial: {
+    icon: Flower2,
+    label: { tr: 'Ahde Vefa', de: 'Ahde Vefa', ar: 'أهد وفا' },
+  },
 };
 
 export function HomePage({
@@ -161,6 +175,8 @@ export function HomePage({
   announcements,
   events,
   galleryPhotos,
+  memorialEntries = [],
+  memorialSettings = DEFAULT_MEMORIAL_SETTINGS,
   syncLogs,
   githubStatus,
   themeMap,
@@ -168,6 +184,7 @@ export function HomePage({
   canEditBoard = false,
   canEditAssociation = false,
   canEditGallery = false,
+  canEditMemorial,
   heroMedia,
   onChangeHeroMedia,
   homeSubOrder,
@@ -181,6 +198,9 @@ export function HomePage({
   onDownloadJsonBackup,
   onSeedPublicSamples,
   onSaveGalleryPhotos,
+  onSaveMemorialSettings = () => {},
+  onSaveMemorialEntry = () => {},
+  onDeleteMemorialEntry = () => {},
   initialSubTab,
   subTabTrigger,
   subTabColors = {},
@@ -1105,6 +1125,19 @@ export function HomePage({
             photos={galleryPhotos}
             canEdit={canEditGallery}
             onChange={onSaveGalleryPhotos}
+          />
+        )}
+
+        {/* Sub-Tab 6: Ahde Vefa */}
+        {subTab === 'memorial' && (
+          <MemorialPage
+            lang={lang}
+            entries={memorialEntries}
+            settings={memorialSettings}
+            canEdit={canEditMemorial ?? canEdit}
+            onSaveSettings={onSaveMemorialSettings}
+            onSaveEntry={onSaveMemorialEntry}
+            onDeleteEntry={onDeleteMemorialEntry}
           />
         )}
       </div>

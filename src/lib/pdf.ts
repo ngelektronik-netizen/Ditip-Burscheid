@@ -123,6 +123,7 @@ async function addPdfLetterhead(
   privateConfig: PrivateConfig | null,
   documentTitle: string,
   subtitle?: string,
+  titleOffsetY?: number,
 ): Promise<number> {
   const logo = await getLogoDataUrl();
   if (logo) {
@@ -158,20 +159,21 @@ async function addPdfLetterhead(
   doc.setLineWidth(0.6);
   doc.line(15, 36, 195, 36);
 
+  const titleY = titleOffsetY ?? 45;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.setTextColor(20, 24, 31);
-  doc.text(pdfSafe(documentTitle), 15, 45);
+  doc.text(pdfSafe(documentTitle), 15, titleY);
 
   if (subtitle) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(90, 98, 110);
-    doc.text(pdfSafe(subtitle), 15, 50.5);
-    return 57;
+    doc.text(pdfSafe(subtitle), 15, titleY + 5.5);
+    return titleY + 12;
   }
 
-  return 52;
+  return titleY + 7;
 }
 
 const DE_CATEGORY_LABELS: Record<string, string> = {
@@ -754,6 +756,13 @@ export async function generateBeitragCertificatePdf(
     includeStamp ? getStampDataUrl() : Promise.resolve(null),
   ]);
 
+  // Center the "Bestätigung" section vertically between the header rule (y=36) and Hinweis footer (y=246).
+  // Shift down to y=68mm for standard certificates (right beneath the requested marker line), reducing shift only if an itemized table is present.
+  const hasItemizedTable = itemizedLines.length > 0 && certKind !== 'beitrag';
+  const titleOffsetY = hasItemizedTable
+    ? 45 + Math.max(6, 23 - Math.min(17, itemizedLines.length * 4))
+    : 68;
+
   // Original official DITIB-Burscheid letterhead with crimson hairline rule
   let curY = await addPdfLetterhead(
     doc,
@@ -761,6 +770,7 @@ export async function generateBeitragCertificatePdf(
     privateConfig || null,
     'Bestätigung',
     undefined,
+    titleOffsetY,
   );
 
   // Legal Subtitle (Muster.pdf text)
@@ -770,7 +780,7 @@ export async function generateBeitragCertificatePdf(
   const subtitle =
     'Über Zuwendungen im Sinne des § 10 b des Einkommensteuergesetzes an eine der in § 5 Abs. 1 Nr.9 des Körperschaftssteuer Gesetzes bezeichneten Körperschaften, Personaleinigungen oder Vermögensmassen';
   const subLines = doc.splitTextToSize(subtitle, contentW) as string[];
-  doc.text(subLines, marginX, curY - 2);
+  doc.text(subLines, marginX, curY - 1.5);
   curY += subLines.length * 4.5 + 4;
 
   const kindMain = certKind === 'sachspende' ? 'Sachzuwendung' : 'Geldzuwendung';

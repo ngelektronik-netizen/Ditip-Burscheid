@@ -35,6 +35,8 @@ export function RevisionsPage({
     }
   };
 
+  const visibleRevisions = revisions.slice(0, 10);
+
   return (
     <div className="space-y-6">
       <section className="bg-white border border-[#E2E5E9] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -51,10 +53,10 @@ export function RevisionsPage({
           </h1>
           <p className="text-sm text-[#525B68]">
             {lang === 'de'
-              ? 'Alle Speicher- und Änderungsstände mit Datum, Uhrzeit und Benutzer. Jeder Stand kann wiederhergestellt werden.'
+              ? 'Die letzten 10 Speicher- und Änderungsstände mit Datum, Uhrzeit und Benutzer.'
               : lang === 'ar'
-              ? 'سجل التعديلات بالتاريخ والوقت والمستخدم مع إمكانية الاستعادة.'
-              : 'Tarih, saat ve kullanıcı bilgisiyle kaydedilen tüm sürümler. İstediğiniz kaydı tek tıkla geri yükleyebilirsiniz.'}
+              ? 'آخر 10 تعديلات بالتاريخ والوقت والمستخدم مع إمكانية الاستعادة.'
+              : 'Son 10 sürüm kaydı tarih, saat ve kullanıcı bilgisiyle listelenir. İstediğiniz kaydı tek tıkla geri yükleyebilirsiniz.'}
           </p>
         </div>
         {canManage && (
@@ -73,7 +75,7 @@ export function RevisionsPage({
         )}
       </section>
 
-      {revisions.length === 0 ? (
+      {visibleRevisions.length === 0 ? (
         <section className="bg-white border border-[#E2E5E9] rounded-2xl p-12 text-center space-y-2">
           <History className="w-10 h-10 mx-auto text-[#E3010B]/40" />
           <p className="text-sm text-[#525B68]">
@@ -86,7 +88,7 @@ export function RevisionsPage({
         </section>
       ) : (
         <div className="bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden divide-y divide-[#E2E5E9]">
-          {revisions.map((rev, idx) => (
+          {visibleRevisions.map((rev, idx) => (
             <div
               key={rev.id}
               className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#F8F9FA]/70 transition-colors"
@@ -94,7 +96,7 @@ export function RevisionsPage({
               <div className="space-y-1.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#F1F3F6] text-[#14181F]">
-                    #{revisions.length - idx}
+                    #{visibleRevisions.length - idx}
                   </span>
                   <span className="text-sm font-bold text-[#14181F]">{rev.action}</span>
                   <span className="inline-flex items-center gap-1 text-xs text-[#525B68] font-mono tabular-nums" dir="ltr">

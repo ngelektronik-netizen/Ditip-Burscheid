@@ -8,6 +8,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -128,6 +129,7 @@ import {
 import { HomePage, type HomeHeroMedia } from './pages/HomePage';
 import { KassePage } from './pages/KassePage';
 import { MembersPage } from './pages/MembersPage';
+import { DEFAULT_MEMORIAL_SETTINGS } from './pages/MemorialPage';
 import { RevisionsPage } from './pages/RevisionsPage';
 import { WomenBranchPage } from './pages/WomenBranchPage';
 import { YouthBranchPage } from './pages/YouthBranchPage';
@@ -147,6 +149,8 @@ import type {
   Language,
   Member,
   MemberYearPayment,
+  MemorialEntry,
+  MemorialSettings,
   MonthKey,
   NavTab,
   NotifyChannels,
@@ -238,6 +242,7 @@ export default function App() {
   const hasCloudEventsRef = useRef(false);
   const hasCloudCommitteesRef = useRef(false);
   const hasCloudGalleryRef = useRef(false);
+  const hasCloudMemorialsRef = useRef(false);
 
   const handleAddYear = useCallback((newYear: number) => {
     if (!Number.isFinite(newYear) || newYear < 2000 || newYear > 2100) return;
@@ -380,6 +385,35 @@ export default function App() {
     return null;
   });
   const [galleryPhotos, setGalleryPhotos] = useState<GalleryPhoto[]>(() => loadGalleryPhotos());
+  const [memorialEntries, setMemorialEntries] = useState<MemorialEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('ditib_memorials_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as MemorialEntry[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore corrupt storage
+    }
+    return [];
+  });
+  const [memorialSettings, setMemorialSettings] = useState<MemorialSettings>(() => {
+    try {
+      const raw = localStorage.getItem('ditib_memorial_settings_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as MemorialSettings;
+        if (parsed && typeof parsed === 'object' && typeof parsed.title === 'string' && parsed.title.trim()) {
+          return {
+            title: parsed.title,
+            subtitle: typeof parsed.subtitle === 'string' ? parsed.subtitle : DEFAULT_MEMORIAL_SETTINGS.subtitle,
+          };
+        }
+      }
+    } catch {
+      // ignore corrupt storage
+    }
+    return DEFAULT_MEMORIAL_SETTINGS;
+  });
   const [members, setMembers] = useState<Member[]>([]);
   const [memberPhotos, setMemberPhotos] = useState<Record<string, string>>({});
   const [yearPayments, setYearPayments] = useState<Record<string, MemberYearPayment>>({});
@@ -556,7 +590,7 @@ export default function App() {
         },
       });
       setRevisions((prev) => {
-        const next = [entry, ...prev].slice(0, 25);
+        const next = [entry, ...prev].slice(0, 10);
         saveRevisions(next);
         return next;
       });
@@ -942,6 +976,110 @@ export default function App() {
       showToast(t.savedToast);
     },
     [isManagerOrAbove, showToast, t.savedToast],
+  );
+
+  const handleSaveMemorialSettings = useCallback(
+    async (next: MemorialSettings) => {
+      const sanitized: MemorialSettings = {
+        title: (next.title || DEFAULT_MEMORIAL_SETTINGS.title).trim().slice(0, 160),
+        subtitle: (next.subtitle || '').trim().slice(0, 400),
+      };
+      setMemorialSettings(sanitized);
+      try {
+        localStorage.setItem('ditib_memorial_settings_v1', JSON.stringify(sanitized));
+      } catch {
+        // ignore storage quota
+      }
+      if (auth.currentUser && isManagerOrAbove) {
+        try {
+          await setDoc(doc(db, 'appSettings', 'memorial'), {
+            title: sanitized.title,
+            subtitle: sanitized.subtitle || '',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, 'appSettings/memorial');
+        }
+      }
+      showToast(t.savedToast);
+    },
+    [isManagerOrAbove, showToast, t.savedToast],
+  );
+
+  const handleSaveMemorialEntry = useCallback(
+    async (entry: MemorialEntry) => {
+      const safeId = entry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      const safePhoto = entry.photoDataUrl
+        ? await shrinkDataUrlForFirestore(entry.photoDataUrl, 320000)
+        : '';
+      const sanitized: MemorialEntry = {
+        id: safeId,
+        fullName: (entry.fullName || '').trim().slice(0, 140),
+        deathYear: (entry.deathYear || '').trim().slice(0, 40),
+        note: (entry.note || '').trim().slice(0, 300),
+        photoDataUrl: safePhoto,
+        sortIndex: Math.min(500, Math.max(0, Math.floor(Number.isFinite(entry.sortIndex) ? entry.sortIndex : 0))),
+      };
+      if (!sanitized.fullName) return;
+
+      setMemorialEntries((prev) => {
+        const exists = prev.some((item) => item.id === sanitized.id);
+        const next = exists
+          ? prev.map((item) => (item.id === sanitized.id ? sanitized : item))
+          : [...prev, sanitized];
+        next.sort((a, b) => a.sortIndex - b.sortIndex);
+        try {
+          localStorage.setItem('ditib_memorials_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage quota
+        }
+        return next;
+      });
+
+      if (auth.currentUser && isManagerOrAbove) {
+        hasCloudMemorialsRef.current = true;
+        try {
+          await setDoc(doc(db, 'memorials', safeId), {
+            fullName: sanitized.fullName,
+            deathYear: sanitized.deathYear,
+            note: sanitized.note || '',
+            photoDataUrl: sanitized.photoDataUrl || '',
+            sortIndex: sanitized.sortIndex,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `memorials/${safeId}`);
+        }
+      }
+      showToast(t.savedToast);
+    },
+    [isManagerOrAbove, showToast, t.savedToast],
+  );
+
+  const handleDeleteMemorialEntry = useCallback(
+    async (id: string) => {
+      const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      setMemorialEntries((prev) => {
+        const next = prev.filter((item) => item.id !== id && item.id !== safeId);
+        try {
+          localStorage.setItem('ditib_memorials_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage quota
+        }
+        return next;
+      });
+
+      if (auth.currentUser && isManagerOrAbove) {
+        hasCloudMemorialsRef.current = true;
+        try {
+          await deleteDoc(doc(db, 'memorials', safeId));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `memorials/${safeId}`);
+        }
+      }
+      showToast(t.deletedToast);
+    },
+    [isManagerOrAbove, showToast, t.deletedToast],
   );
 
   // Language + RTL wiring
@@ -1537,6 +1675,55 @@ export default function App() {
       ),
     );
 
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'appSettings', 'memorial'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as Partial<MemorialSettings>;
+          if (typeof data.title === 'string' && data.title.trim()) {
+            const nextSettings: MemorialSettings = {
+              title: data.title,
+              subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
+            };
+            setMemorialSettings(nextSettings);
+            try {
+              localStorage.setItem('ditib_memorial_settings_v1', JSON.stringify(nextSettings));
+            } catch {
+              // ignore
+            }
+          }
+        },
+        () => {},
+      ),
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'memorials'), where('sortIndex', '>=', 0), limit(200)),
+        (snap) => {
+          if (!snap.empty) {
+            hasCloudMemorialsRef.current = true;
+            const list = snap.docs
+              .map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<MemorialEntry, 'id'>),
+              }))
+              .sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0));
+            setMemorialEntries(list);
+            try {
+              localStorage.setItem('ditib_memorials_v1', JSON.stringify(list));
+            } catch {
+              // ignore
+            }
+          } else if (hasCloudMemorialsRef.current) {
+            setMemorialEntries([]);
+          }
+        },
+        () => {},
+      ),
+    );
+
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
@@ -1978,7 +2165,7 @@ export default function App() {
 
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'revisions'), limit(25)),
+          query(collection(db, 'revisions'), orderBy('timestamp', 'desc'), limit(10)),
           (snap) => {
             if (snap.empty) return;
             const list: RevisionEntry[] = [];
@@ -2009,8 +2196,9 @@ export default function App() {
               }
             });
             list.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-            setRevisions(list);
-            saveRevisions(list);
+            const latestTen = list.slice(0, 10);
+            setRevisions(latestTen);
+            saveRevisions(latestTen);
           },
           () => {},
         ),
@@ -4186,6 +4374,7 @@ export default function App() {
       religious: lang === 'de' ? 'Religiöse Tage' : lang === 'ar' ? 'الأيام الدينية' : 'Dini Günler',
       association: navTabLabels.association,
       gallery: navTabLabels.gallery,
+      memorial: 'Ahde Vefa',
     };
     const committeeLabels: Record<string, string> = {
       board: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'مجلس الإدارة' : 'Yönetim Kurulu',
@@ -4437,6 +4626,8 @@ export default function App() {
         announcements={announcements}
         events={events}
         galleryPhotos={galleryPhotos}
+        memorialEntries={memorialEntries}
+        memorialSettings={memorialSettings}
         syncLogs={syncLogs}
         githubStatus={githubStatus}
         themeMap={themeMap}
@@ -4444,6 +4635,7 @@ export default function App() {
         canEditBoard={canEditPage('board')}
         canEditAssociation={canEditPage('association')}
         canEditGallery={canEditPage('gallery')}
+        canEditMemorial={canEditPage('home')}
         heroMedia={heroMedia}
         onChangeHeroMedia={handleChangeHeroMedia}
         onNavigate={navigateTo}
@@ -4458,6 +4650,9 @@ export default function App() {
         onDownloadJsonBackup={handleDownloadJsonBackup}
         onSeedPublicSamples={handleSeedPublicSamples}
         onSaveGalleryPhotos={handleSaveGalleryPhotos}
+        onSaveMemorialSettings={handleSaveMemorialSettings}
+        onSaveMemorialEntry={handleSaveMemorialEntry}
+        onDeleteMemorialEntry={handleDeleteMemorialEntry}
         initialSubTab={initialSub}
         subTabTrigger={homeSubTabTrigger}
         subTabColors={subTabColors}

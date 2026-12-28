@@ -375,6 +375,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMemorialSettings(data) {
+      return data.keys().hasAll(['title', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'subtitle', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isOptString(data, 'subtitle', 400)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemorialEntry(data) {
+      return data.keys().hasAll(['fullName', 'deathYear', 'sortIndex', 'updatedAt'])
+        && data.keys().hasOnly(['fullName', 'deathYear', 'note', 'photoDataUrl', 'sortIndex', 'updatedAt'])
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140
+        && data.deathYear is string && data.deathYear.size() <= 40
+        && isOptString(data, 'note', 300)
+        && isOptString(data, 'photoDataUrl', 350000)
+        && data.sortIndex is number && data.sortIndex >= 0 && data.sortIndex <= 500
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserPermission(data) {
       return data.keys().hasAll(['email', 'canApproveLogins', 'pages', 'updatedAt'])
         && data.keys().hasOnly(['email', 'uid', 'username', 'displayName', 'displayRole', 'canApproveLogins', 'staffRole', 'pages', 'updatedAt'])
@@ -661,13 +680,14 @@ service cloud.firestore {
       allow delete: if isValidId(syncId) && isOwnerEmail();
     }
 
-    // Public live app settings (layout ordering, active years, home hero image)
+    // Public live app settings (layout ordering, active years, home hero image, memorial header)
     match /appSettings/{docId} {
-      allow get: if isValidId(docId) && docId in ['layout', 'heroMedia'];
+      allow get: if isValidId(docId) && docId in ['layout', 'heroMedia', 'memorial'];
       allow list: if false;
       allow create, update: if isValidId(docId) && isManager() && (
         (docId == 'layout' && isValidLayoutSettings(incoming()) && incoming().updatedAt == request.time)
         || (docId == 'heroMedia' && isValidHeroMedia(incoming()) && incoming().updatedAt == request.time)
+        || (docId == 'memorial' && isValidMemorialSettings(incoming()) && incoming().updatedAt == request.time)
       );
       allow delete: if isValidId(docId) && isManager() && docId == 'heroMedia';
     }
@@ -688,6 +708,15 @@ service cloud.firestore {
       allow create, update: if isValidId(photoId) && isManager() && isValidGalleryPhoto(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(photoId) && isManager();
+    }
+
+    // Public Ahde Vefa memorial entries (one document per entry)
+    match /memorials/{memorialId} {
+      allow get: if isValidId(memorialId);
+      allow list: if resource.data.sortIndex >= 0;
+      allow create, update: if isValidId(memorialId) && isManager() && isValidMemorialEntry(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(memorialId) && isManager();
     }
 
     // Granular per-user View/Edit permissions & designated approvers

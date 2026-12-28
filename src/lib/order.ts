@@ -20,6 +20,7 @@ export const DEFAULT_HOME_SUB_ORDER: HomeSubTab[] = [
   'religious',
   'association',
   'gallery',
+  'memorial',
 ];
 
 export const DEFAULT_MEMBERS_SUB_ORDER: MembersSubTab[] = [

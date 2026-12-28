@@ -28,7 +28,7 @@ export type KasseSubTab =
   | 'reports'
   | 'stats';
 
-export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'gallery';
+export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'gallery' | 'memorial';
 
 export type MembersSubTab = 'list' | 'profile';
 
@@ -579,6 +579,21 @@ export interface HutbeConfig {
   bodyTr: string;
   bodyDe: string;
   date: string;
+}
+
+export interface MemorialEntry {
+  id: string;
+  fullName: string;
+  deathYear: string;
+  note?: string;
+  photoDataUrl?: string;
+  sortIndex: number;
+  updatedAt?: unknown;
+}
+
+export interface MemorialSettings {
+  title: string;
+  subtitle?: string;
 }
 
 export interface Announcement {
