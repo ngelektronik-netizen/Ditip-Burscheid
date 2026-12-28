@@ -1,5 +1,5 @@
 {
-  "exportedAt": "2026-12-28T07:46:47.343Z",
+  "exportedAt": "2026-12-28T07:49:25.239Z",
   "app": "Ditib Burscheid",
   "publicConfig": {
     "clubName": "Ditib-Burscheid",
@@ -2101,56 +2101,56 @@
       "displayName": "Murat Türksoy",
       "canApproveLogins": false,
       "pages": {
-        "board": {
-          "edit": false,
-          "view": true
-        },
-        "kasse": {
-          "view": true,
-          "edit": true
-        },
         "home": {
           "edit": false,
           "view": true
         },
+        "members": {
+          "edit": false,
+          "view": true
+        },
         "vorstand": {
-          "edit": false,
-          "view": true
-        },
-        "women": {
-          "edit": false,
-          "view": true
-        },
-        "gallery": {
-          "edit": false,
-          "view": true
-        },
-        "profile": {
-          "view": true,
-          "edit": true
-        },
-        "association": {
-          "edit": false,
-          "view": true
-        },
-        "youth": {
           "view": true,
           "edit": false
         },
-        "reports": {
+        "profile": {
+          "edit": true,
+          "view": true
+        },
+        "association": {
           "view": true,
-          "edit": true
+          "edit": false
         },
         "qibla": {
           "edit": false,
           "view": true
         },
-        "members": {
+        "reports": {
+          "view": true,
+          "edit": true
+        },
+        "kasse": {
+          "edit": true,
+          "view": true
+        },
+        "women": {
+          "view": true,
+          "edit": false
+        },
+        "gallery": {
+          "view": true,
+          "edit": false
+        },
+        "youth": {
+          "edit": false,
+          "view": true
+        },
+        "board": {
           "view": true,
           "edit": false
         }
       },
-      "updatedAt": "2026-12-28T07:26:25.615Z"
+      "updatedAt": "2026-12-28T07:46:47.128Z"
     },
     "ng-elektronik@live.de": {
       "email": "ng-elektronik@live.de",
@@ -2158,48 +2158,48 @@
       "displayName": "N. Gökler",
       "canApproveLogins": false,
       "pages": {
-        "women": {
-          "view": true,
-          "edit": false
-        },
-        "gallery": {
-          "view": true,
-          "edit": false
-        },
-        "profile": {
-          "edit": true,
-          "view": true
-        },
         "youth": {
           "edit": false,
           "view": true
-        },
-        "members": {
-          "edit": false,
-          "view": true
-        },
-        "reports": {
-          "view": true,
-          "edit": true
-        },
-        "home": {
-          "view": true,
-          "edit": false
         },
         "board": {
           "view": true,
           "edit": false
         },
-        "kasse": {
+        "members": {
           "view": true,
-          "edit": true
+          "edit": false
         },
         "vorstand": {
           "view": true,
           "edit": false
+        },
+        "women": {
+          "edit": false,
+          "view": true
+        },
+        "kasse": {
+          "edit": true,
+          "view": true
+        },
+        "profile": {
+          "edit": true,
+          "view": true
+        },
+        "reports": {
+          "edit": true,
+          "view": true
+        },
+        "home": {
+          "edit": false,
+          "view": true
+        },
+        "gallery": {
+          "edit": false,
+          "view": true
         }
       },
-      "updatedAt": "2026-12-28T07:26:25.615Z"
+      "updatedAt": "2026-12-28T07:46:47.128Z"
     },
     "ng12@users.ditib-burscheid.internal": {
       "email": "ng12@users.ditib-burscheid.internal",
@@ -2207,27 +2207,19 @@
       "displayName": "ng",
       "canApproveLogins": false,
       "pages": {
+        "home": {
+          "view": true,
+          "edit": false
+        },
+        "profile": {
+          "edit": true,
+          "view": true
+        },
         "kasse": {
           "view": false,
           "edit": false
         },
-        "vorstand": {
-          "view": true,
-          "edit": false
-        },
-        "board": {
-          "edit": false,
-          "view": true
-        },
-        "reports": {
-          "edit": false,
-          "view": false
-        },
-        "home": {
-          "edit": false,
-          "view": true
-        },
-        "youth": {
+        "women": {
           "edit": false,
           "view": true
         },
@@ -2235,20 +2227,28 @@
           "view": true,
           "edit": false
         },
-        "profile": {
-          "view": true,
-          "edit": true
+        "youth": {
+          "edit": false,
+          "view": true
+        },
+        "board": {
+          "edit": false,
+          "view": true
         },
         "gallery": {
-          "edit": false,
-          "view": true
+          "view": true,
+          "edit": false
         },
-        "women": {
+        "vorstand": {
+          "view": true,
+          "edit": false
+        },
+        "reports": {
           "edit": false,
-          "view": true
+          "view": false
         }
       },
-      "updatedAt": "2026-12-28T07:26:25.615Z"
+      "updatedAt": "2026-12-28T07:46:47.128Z"
     },
     "ngelektronik@googlemail.com": {
       "email": "ngelektronik@googlemail.com",
@@ -2256,27 +2256,23 @@
       "displayName": "N. Gökler",
       "canApproveLogins": true,
       "pages": {
-        "members": {
-          "view": true,
-          "edit": true
+        "reports": {
+          "edit": true,
+          "view": true
         },
-        "youth": {
+        "home": {
           "view": true,
           "edit": true
         },
         "qibla": {
-          "edit": false,
-          "view": true
+          "view": true,
+          "edit": false
         },
-        "reports": {
+        "kasse": {
           "view": true,
           "edit": true
         },
         "women": {
-          "view": true,
-          "edit": true
-        },
-        "profile": {
           "edit": true,
           "view": true
         },
@@ -2288,24 +2284,28 @@
           "edit": true,
           "view": true
         },
-        "vorstand": {
+        "youth": {
           "edit": true,
           "view": true
         },
         "board": {
+          "view": true,
+          "edit": true
+        },
+        "members": {
           "edit": true,
           "view": true
         },
-        "home": {
+        "vorstand": {
           "view": true,
           "edit": true
         },
-        "kasse": {
-          "view": true,
-          "edit": true
+        "profile": {
+          "edit": true,
+          "view": true
         }
       },
-      "updatedAt": "2026-12-28T07:26:25.615Z"
+      "updatedAt": "2026-12-28T07:46:47.128Z"
     }
   },
   "revisionCount": 26
