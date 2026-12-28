@@ -2554,25 +2554,21 @@ export default function App() {
 
       const fbLabel = firebaseOk ? 'Firebase ✓' : 'Firebase ⚠';
 
-      // 2. Run Güncelle flow (refresh latest data + prayer times + GitHub status + /api/github-sync)
-      const result = await handleRefreshAll({ silentToast: true, fbLabel });
-
-      if (result.ok) {
-        showToast(`${t.savedToast} · ${fbLabel} · GitHub ✓`, 'success');
-      } else if (result.configured === false) {
-        showToast(`${t.savedToast} · ${fbLabel} · ${t.githubNotConfigured}`, 'info');
+      // 2. Only save changes locally/Firebase — Güncelle (refresh + GitHub/Cloudflare sync) is triggered manually
+      if (firebaseOk) {
+        showToast(`${t.savedToast} · ${fbLabel}`, 'success');
       } else {
-        showToast(`${fbLabel} · GitHub: ${result.message || 'Sync failed'}`, 'error');
+        showToast(`${t.savedToast} · ${fbLabel}`, 'error');
       }
 
       // 3. Record restorable Revision snapshot
       recordRevision(
         lang === 'de'
-          ? 'Speichern (Firebase + GitHub Sync)'
+          ? 'Speichern (Firebase)'
           : lang === 'ar'
-          ? 'حفظ ومزامنة (Firebase + GitHub)'
-          : 'Tam Kayıt (Firebase + GitHub Sync)',
-        `${fbLabel} · ${result.ok ? 'GitHub ✓' : 'GitHub bekliyor'} · ${members.length} üye · ${transactions.length} işlem`,
+          ? 'حفظ (Firebase)'
+          : 'Kayıt (Firebase)',
+        `${fbLabel} · ${members.length} üye · ${transactions.length} işlem`,
       );
 
       setHasUnsavedChanges(false);

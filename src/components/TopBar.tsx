@@ -154,12 +154,12 @@ export function TopBar({
             <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
           </button>
 
-          {/* Global Save (Speichern + Aktualisieren + GitHub Sync) button with rounded corners */}
+          {/* Global Save (Firebase only) button with rounded corners */}
           <button
             type="button"
             onClick={onSaveAll}
             disabled={isSaving}
-            title={`${t.saveBtn} + ${t.refreshBtn} + ${t.githubSyncLabel}`}
+            title={t.saveBtn}
             aria-label={t.saveBtn}
             className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2 inline-flex items-center justify-center sm:gap-1.5 text-xs font-semibold text-white rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
               hasUnsavedChanges
