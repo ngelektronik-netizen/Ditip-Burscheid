@@ -207,13 +207,25 @@ function buildRelativeSelector(el: HTMLElement, root: HTMLElement): string {
   return parts.join(' > ');
 }
 
+function isStyledInnerCard(el: HTMLElement, root: HTMLElement): boolean {
+  if (el === root) return false;
+  const tag = el.tagName.toLowerCase();
+  if (tag !== 'div' && tag !== 'aside' && tag !== 'li') return false;
+  const cls = typeof el.className === 'string' ? el.className : '';
+  if (!cls) return false;
+  const hasBoxShape =
+    /\brounded-(lg|xl|2xl|3xl)\b/.test(cls) &&
+    (/\bborder\b/.test(cls) || /\bbg-/.test(cls));
+  return hasBoxShape;
+}
+
 export function resolvePickedElementTarget(
   rawTarget: HTMLElement,
   root: HTMLElement,
 ): PickedElementTarget | null {
   if (rawTarget === root) return null;
 
-  // Prefer buttons, selects, inputs, tables, headings, named color boxes, sections/articles
+  // Prefer buttons, inputs, named color boxes (inner content cards!), styled inner card divs, headings, tables, sections
   const namedEl = rawTarget.closest('[data-color-id]') as HTMLElement | null;
   const btnEl = rawTarget.closest('button') as HTMLElement | null;
   const inputEl = rawTarget.closest('select, input, textarea') as HTMLElement | null;
@@ -221,17 +233,17 @@ export function resolvePickedElementTarget(
   const headingEl = rawTarget.closest('h1, h2, h3') as HTMLElement | null;
   const sectionEl = rawTarget.closest('section, article') as HTMLElement | null;
 
-  // Pick the deepest meaningful target inside root
-  const candidates: Array<{ el: HTMLElement | null; area: ThemeAreaKey }> = [
-    { el: namedEl, area: btnEl && btnEl === namedEl ? 'button' : 'card' },
-    { el: btnEl, area: 'button' },
-    { el: inputEl, area: 'button' },
-    { el: headingEl, area: 'header' },
-    { el: tableEl, area: 'table' },
-    { el: sectionEl, area: 'card' },
-  ];
+  // Find closest styled inner card div inside root (stop at section/article/root)
+  let innerCardEl: HTMLElement | null = null;
+  let cur: HTMLElement | null = rawTarget;
+  while (cur && cur !== root && cur !== sectionEl) {
+    if (isStyledInnerCard(cur, root)) {
+      innerCardEl = cur;
+      break;
+    }
+    cur = cur.parentElement;
+  }
 
-  // If clicked directly on a named element or a button inside a named container, choose the deeper one
   let chosen: HTMLElement | null = null;
   let fallbackArea: ThemeAreaKey = 'card';
 
@@ -241,23 +253,33 @@ export function resolvePickedElementTarget(
   } else if (inputEl && root.contains(inputEl)) {
     chosen = inputEl;
     fallbackArea = 'card';
+  } else if (
+    namedEl &&
+    root.contains(namedEl) &&
+    namedEl.tagName.toLowerCase() !== 'section' &&
+    namedEl.tagName.toLowerCase() !== 'article'
+  ) {
+    // Inner named content box (e.g., Turkish/German Hutbe card, religious day card, prayer card)
+    chosen = namedEl;
+    fallbackArea = namedEl.tagName.toLowerCase() === 'button' ? 'button' : 'card';
+  } else if (innerCardEl && root.contains(innerCardEl)) {
+    chosen = innerCardEl;
+    fallbackArea = 'card';
   } else if (headingEl && root.contains(headingEl)) {
     chosen = headingEl;
     fallbackArea = 'header';
   } else if (namedEl && root.contains(namedEl)) {
     chosen = namedEl;
     fallbackArea = namedEl.tagName.toLowerCase() === 'button' ? 'button' : 'card';
-  } else {
-    for (const c of candidates) {
-      if (c.el && root.contains(c.el)) {
-        chosen = c.el;
-        fallbackArea = c.area;
-        break;
-      }
-    }
+  } else if (tableEl && root.contains(tableEl)) {
+    chosen = tableEl;
+    fallbackArea = 'table';
+  } else if (sectionEl && root.contains(sectionEl)) {
+    chosen = sectionEl;
+    fallbackArea = 'card';
   }
 
-  // Fallback to the clicked div itself if it has background/border styling or direct children
+  // Fallback to the clicked element itself
   if (!chosen && root.contains(rawTarget)) {
     chosen = rawTarget;
     fallbackArea = 'pageBg';

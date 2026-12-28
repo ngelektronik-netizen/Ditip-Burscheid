@@ -370,8 +370,15 @@ async function startServer() {
     });
   });
 
+  const hutbeArchiveCache: Record<string, { fetchedAt: number; ids: number[] }> = {};
+
   app.get('/api/hutbe', async (req, res) => {
     const reqLang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
+    const requestedHutbeIdRaw =
+      typeof req.query.hutbeId === 'string' ? req.query.hutbeId.trim() : '';
+    const requestedHutbeId = /^\d{1,6}$/.test(requestedHutbeIdRaw)
+      ? parseInt(requestedHutbeIdRaw, 10)
+      : undefined;
     let rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl && (reqLang === 'tr' || reqLang === 'de')) {
       rawUrl =
@@ -496,6 +503,29 @@ async function startServer() {
       }
     };
 
+    const extractHutbeIdsFromListHtml = (listHtml: string, preferTr: boolean): Array<{ href: string; id: number; label: string }> => {
+      const targetPattern = preferTr
+        ? /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt2\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i
+        : /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt1\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
+      const fallbackPattern =
+        /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt[12]\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
+      const matches: Array<{ href: string; id: number; label: string }> = [];
+      const globalRegex = new RegExp(
+        (targetPattern.test(listHtml) ? targetPattern : fallbackPattern).source,
+        'gi',
+      );
+      let m: RegExpExecArray | null;
+      while ((m = globalRegex.exec(listHtml)) !== null) {
+        const cleanHref = decodeEntities(m[1]).replace(/^\.\.\//, '');
+        const idNum = parseInt(m[2], 10);
+        const lbl = decodeEntities(m[3].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+        if (Number.isFinite(idNum) && idNum > 0) {
+          matches.push({ href: cleanHref, id: idNum, label: lbl });
+        }
+      }
+      return matches;
+    };
+
     try {
       const sourceUrl = parsed.toString();
       const isDitibHost = host === 'ditib.de' || host === 'www.ditib.de';
@@ -515,65 +545,71 @@ async function startServer() {
             : 'https://www.ditib.de/default1.php?id=11&sid=12&lang=en';
       }
 
-      const firstResp = await fetchPage(listUrlToFetch);
-      if (!firstResp.ok) {
-        return res.status(502).json({ ok: false, error: `Remote site returned HTTP ${firstResp.status}.` });
-      }
-      const firstContentType = (firstResp.headers.get('content-type') || '').toLowerCase();
-      if (firstContentType.includes('pdf')) {
-        return res.json({
-          ok: true,
-          url: sourceUrl,
-          resolvedUrl: listUrlToFetch,
-          sourceUrl,
-          isPdf: true,
-          title: decodeURIComponent(parsed.pathname.split('/').pop() || 'Cuma Hutbesi'),
-          text: '',
-        });
-      }
-
-      let html = await firstResp.text();
+      let html = '';
       let resolvedUrl = listUrlToFetch;
       let hutbeNumber: number | undefined;
       let listTitle = '';
+      let availableIds: number[] = [];
+      const cacheKey = isTrRequest ? 'tr' : 'de';
 
-      // If this is a DITIB hutbe listing page, extract the newest (top) detail_predigt link and follow it!
-      if (isDitibHost && !parsed.pathname.includes('detail_predigt')) {
-        const targetPattern = isTrRequest || listUrlToFetch.includes('lang=en')
-          ? /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt2\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i
-          : /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt1\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
-        const fallbackPattern =
-          /href=["']((?:https?:\/\/www\.ditib\.de\/)?(?:\.\.\/)?detail_predigt[12]\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
-
-        // Pick the highest hutbe id or the first real titled match in the main list area
-        const matches: Array<{ href: string; id: number; label: string }> = [];
-        const globalRegex = new RegExp(
-          (targetPattern.test(html) ? targetPattern : fallbackPattern).source,
-          'gi',
-        );
-        let m: RegExpExecArray | null;
-        while ((m = globalRegex.exec(html)) !== null) {
-          const cleanHref = decodeEntities(m[1]).replace(/^\.\.\//, '');
-          const idNum = parseInt(m[2], 10);
-          const lbl = decodeEntities(m[3].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
-          if (Number.isFinite(idNum) && idNum > 0) {
-            matches.push({ href: cleanHref, id: idNum, label: lbl });
-          }
+      // Direct specific-week fetch when ?hutbeId=<N> is requested on DITIB
+      if (isDitibHost && requestedHutbeId && requestedHutbeId > 0) {
+        const cached = hutbeArchiveCache[cacheKey];
+        if (cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000) {
+          availableIds = cached.ids;
         }
-        if (matches.length > 0) {
-          const maxId = Math.max(...matches.map((x) => x.id));
-          const best =
-            matches.find((x) => x.id === maxId && x.label && !/^\[?(devamı|mehr|weiter|devami)\]?$/i.test(x.label)) ||
-            matches.find((x) => x.id === maxId) ||
-            matches[0];
-          hutbeNumber = best.id;
-          if (best.label && !/^\[?(devamı|mehr|weiter|devami)\]?$/i.test(best.label)) {
-            listTitle = best.label;
-          }
-          resolvedUrl = new URL(best.href, 'https://www.ditib.de/').toString();
-          const detailResp = await fetchPage(resolvedUrl);
-          if (detailResp.ok) {
-            html = await detailResp.text();
+        const detailScript = isTrRequest ? 'detail_predigt2.php' : 'detail_predigt1.php';
+        const directUrl = `https://www.ditib.de/${detailScript}?id=${requestedHutbeId}`;
+        const directResp = await fetchPage(directUrl);
+        if (!directResp.ok) {
+          return res.status(502).json({
+            ok: false,
+            error: `Bu hafta (#${requestedHutbeId}) DITIB sitesinde bulunamadı (HTTP ${directResp.status}).`,
+          });
+        }
+        html = await directResp.text();
+        resolvedUrl = directUrl;
+        hutbeNumber = requestedHutbeId;
+      } else {
+        const firstResp = await fetchPage(listUrlToFetch);
+        if (!firstResp.ok) {
+          return res.status(502).json({ ok: false, error: `Remote site returned HTTP ${firstResp.status}.` });
+        }
+        const firstContentType = (firstResp.headers.get('content-type') || '').toLowerCase();
+        if (firstContentType.includes('pdf')) {
+          return res.json({
+            ok: true,
+            url: sourceUrl,
+            resolvedUrl: listUrlToFetch,
+            sourceUrl,
+            isPdf: true,
+            title: decodeURIComponent(parsed.pathname.split('/').pop() || 'Cuma Hutbesi'),
+            text: '',
+          });
+        }
+
+        html = await firstResp.text();
+
+        // If this is a DITIB hutbe listing page, extract available IDs and follow the newest (top) detail_predigt link
+        if (isDitibHost && !parsed.pathname.includes('detail_predigt')) {
+          const matches = extractHutbeIdsFromListHtml(html, isTrRequest || listUrlToFetch.includes('lang=en'));
+          if (matches.length > 0) {
+            availableIds = Array.from(new Set(matches.map((x) => x.id))).sort((a, b) => b - a);
+            hutbeArchiveCache[cacheKey] = { fetchedAt: Date.now(), ids: availableIds };
+            const maxId = availableIds[0];
+            const best =
+              matches.find((x) => x.id === maxId && x.label && !/^\[?(devamı|mehr|weiter|devami)\]?$/i.test(x.label)) ||
+              matches.find((x) => x.id === maxId) ||
+              matches[0];
+            hutbeNumber = best.id;
+            if (best.label && !/^\[?(devamı|mehr|weiter|devami)\]?$/i.test(best.label)) {
+              listTitle = best.label;
+            }
+            resolvedUrl = new URL(best.href, 'https://www.ditib.de/').toString();
+            const detailResp = await fetchPage(resolvedUrl);
+            if (detailResp.ok) {
+              html = await detailResp.text();
+            }
           }
         }
       }
@@ -634,12 +670,16 @@ async function startServer() {
         hutbeNumber = parseInt(idInResolved[1], 10);
       }
 
+      const latestId = availableIds.length > 0 ? availableIds[0] : hutbeNumber;
+
       return res.json({
         ok: true,
         url: sourceUrl,
         resolvedUrl,
         sourceUrl,
         hutbeNumber,
+        latestId,
+        availableIds: availableIds.length > 0 ? availableIds.slice(0, 60) : undefined,
         date: extractedDate || undefined,
         isPdf: false,
         title: (extractedTitle || 'Cuma Hutbesi / Freitagspredigt').slice(0, 180),

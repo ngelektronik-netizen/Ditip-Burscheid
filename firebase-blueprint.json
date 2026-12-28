@@ -395,6 +395,20 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["branch", "authorUid", "authorName", "text", "createdAtIso", "createdAt"]
+    },
+    "Presence": {
+      "title": "Presence",
+      "description": "Lightweight online presence heartbeat for signed-in users (no email or PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "roleLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "online": { "type": "boolean" },
+        "lastSeenMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "roleLabel", "online", "lastSeenMs", "updatedAt"]
     }
   },
   "firestore": {
@@ -485,6 +499,10 @@
     "/branchChats/{msgId}": {
       "schema": { "$ref": "#/entities/BranchChat" },
       "description": "Group chat messages for Kadın Kolları / Gençlik Kolları."
+    },
+    "/presence/{uid}": {
+      "schema": { "$ref": "#/entities/Presence" },
+      "description": "Active online presence records for signed-in users."
     }
   }
 }

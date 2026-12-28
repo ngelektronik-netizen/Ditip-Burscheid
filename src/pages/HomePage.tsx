@@ -374,6 +374,8 @@ export function HomePage({
     <div className="space-y-6">
       {/* Full-Width Centered Institutional Hero Banner Strip */}
       <section
+        data-color-id="home-hero"
+        data-color-label="Ana Başlık Banner"
         style={headerStyle}
         className="relative bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
       >
@@ -910,6 +912,8 @@ export function HomePage({
           <div className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
               <section
+                data-color-id="home-prayer-card"
+                data-color-label="Namaz Vakitleri Bölümü"
                 style={cardStyle}
                 className="lg:col-span-8 min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-6 flex flex-col justify-between gap-4"
               >
@@ -933,6 +937,8 @@ export function HomePage({
                     return (
                       <div
                         key={key}
+                        data-color-id={`home-prayer-${key}`}
+                        data-color-label={`Vakit: ${t[key]}`}
                         className={`p-3.5 rounded-xl border flex flex-col gap-1 ${
                           isNext
                             ? 'bg-[#FDF2F2] border-[#E3010B]/40 text-[#14181F]'
@@ -958,6 +964,8 @@ export function HomePage({
               </section>
 
               <section
+                data-color-id="home-qibla-card"
+                data-color-label="Kıble Pusulası Bölümü"
                 style={cardStyle}
                 className="lg:col-span-4 min-w-0 bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-between gap-2"
               >
@@ -1024,6 +1032,8 @@ export function HomePage({
                   return (
                     <div
                       key={rd.id}
+                      data-color-id={`home-religious-day-${rd.id}`}
+                      data-color-label={`Dini Gün: ${rd.title[lang]}`}
                       className="rounded-xl border border-[#15803D]/25 bg-[#F0FDF4]/60 p-4 flex flex-col justify-between gap-2"
                     >
                       <div className="space-y-1">

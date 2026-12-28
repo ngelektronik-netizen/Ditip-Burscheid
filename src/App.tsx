@@ -32,7 +32,7 @@ import {
   type RequestableRole,
   type RequestWithCredentialsInput,
 } from './components/RoleLoginModal';
-import { TopBar } from './components/TopBar';
+import { TopBar, type OnlineUserEntry } from './components/TopBar';
 import { TRANSLATIONS } from './i18n';
 import {
   adminChangeUserPassword,
@@ -291,6 +291,7 @@ export default function App() {
   // Admin management lists
   const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
   const [staffAdmins, setStaffAdmins] = useState<AdminUserRecord[]>([]);
+  const [onlineUsers, setOnlineUsers] = useState<OnlineUserEntry[]>([]);
 
   // Real-time push notification state for incoming "Login anfordern" requests
   const seenPendingUidsRef = useRef<Set<string>>(new Set());
@@ -1687,6 +1688,114 @@ export default function App() {
     );
   }, [authReady, currentEmailLower, currentRole, currentUid, currentVerified, isSuperAdmin, user?.displayName]);
 
+  // Lightweight online presence tracking (quota-safe 3-minute heartbeat while tab is visible)
+  useEffect(() => {
+    if (!authReady || !currentUid) {
+      setOnlineUsers([]);
+      return;
+    }
+    const isTrusted = currentVerified || isSyntheticEmail(currentEmailLower);
+    if (!isTrusted) {
+      setOnlineUsers([]);
+      return;
+    }
+    const safeName = (
+      user?.displayName ||
+      myAccessRequest?.displayName ||
+      (currentEmailLower ? currentEmailLower.split('@')[0] : '') ||
+      'Üye'
+    )
+      .trim()
+      .slice(0, 80);
+    const roleMap: Record<AppRole, string> = {
+      developer: 'Geliştirici',
+      admin: 'Yönetici',
+      manager: 'Kurul',
+      treasurer: 'Muhasip',
+      member: 'Üye',
+      guest: 'Misafir',
+    };
+    const roleLabel = (roleMap[currentRole] || 'Üye').slice(0, 40);
+    const presenceRef = doc(db, 'presence', currentUid);
+    let lastWriteAt = 0;
+
+    const sendHeartbeat = (force = false) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !force) {
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastWriteAt < 2 * 60 * 1000) return;
+      lastWriteAt = now;
+      void setDoc(presenceRef, {
+        uid: currentUid,
+        displayName: safeName,
+        roleLabel,
+        online: true,
+        lastSeenMs: now,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore transient offline/quota errors for presence heartbeat
+      });
+    };
+
+    sendHeartbeat(true);
+    const intervalId = window.setInterval(() => sendHeartbeat(false), 3 * 60 * 1000);
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+
+    const q = query(collection(db, 'presence'), where('online', '==', true), limit(100));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const cutoff = Date.now() - 5 * 60 * 1000;
+        const list: OnlineUserEntry[] = [];
+        snap.docs.forEach((d) => {
+          const data = d.data() as {
+            uid?: string;
+            displayName?: string;
+            roleLabel?: string;
+            online?: boolean;
+            lastSeenMs?: number;
+          };
+          if (!data.online || !data.uid) return;
+          if (data.uid !== currentUid && (data.lastSeenMs || 0) < cutoff) return;
+          list.push({
+            uid: data.uid,
+            displayName: (data.displayName || 'Üye').trim(),
+            roleLabel: (data.roleLabel || 'Üye').trim(),
+            isSelf: data.uid === currentUid,
+          });
+        });
+        list.sort((a, b) => {
+          if (Boolean(a.isSelf) !== Boolean(b.isSelf)) return a.isSelf ? -1 : 1;
+          return a.displayName.localeCompare(b.displayName, 'tr');
+        });
+        setOnlineUsers(list);
+      },
+      () => {
+        // Keep silent if presence read is unavailable
+      },
+    );
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisChange);
+      unsub();
+    };
+  }, [
+    authReady,
+    currentEmailLower,
+    currentRole,
+    currentUid,
+    currentVerified,
+    myAccessRequest?.displayName,
+    user?.displayName,
+  ]);
+
   // Live real-time listeners for private data gated by exact role / approved pages
   const allowedPagesKey = (myAccessRequest?.allowedPages || []).slice().sort().join(',');
   useEffect(() => {
@@ -2516,10 +2625,17 @@ export default function App() {
         }
         if (isSuperAdmin) {
           localThemeDirtyUntilRef.current = Date.now() + 2000;
-          await setDoc(doc(db, 'themeConfig', 'main'), {
-            pages: themeMap,
-            updatedAt: serverTimestamp(),
-          });
+          localElementThemeDirtyUntilRef.current = Date.now() + 2000;
+          await Promise.all([
+            setDoc(doc(db, 'themeConfig', 'main'), {
+              pages: themeMap,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'themeConfig', 'elements'), {
+              pages: elementThemeMap,
+              updatedAt: serverTimestamp(),
+            }),
+          ]);
           for (const [emailKey, rec] of Object.entries(customPermissions)) {
             await setDoc(doc(db, 'userPermissions', toSafeDocId(emailKey, 'perm')), {
               email: emailKey.trim().toLowerCase().slice(0, 180),
@@ -2822,9 +2938,13 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (user?.uid) {
+      await deleteDoc(doc(db, 'presence', user.uid)).catch(() => {});
+    }
     await signOutUser();
     setCurrentRole('guest');
     setMyAccessRequest(null);
+    setOnlineUsers([]);
   };
 
   // Member Access Requests CRUD
@@ -4614,7 +4734,13 @@ export default function App() {
         const decl = buildAreaCssDecls(override);
         if (!decl) return;
         const selector = elementKeyToCssSelector(activeTab, elementKey);
-        if (selector) rules.push(`${selector} { ${decl} }`);
+        if (!selector) return;
+        rules.push(`${selector} { ${decl} }`);
+        if (override?.textColor && !selector.endsWith('button')) {
+          rules.push(
+            `${selector} h1, ${selector} h2, ${selector} h3, ${selector} h4, ${selector} p, ${selector} span, ${selector} a { color: ${override.textColor} !important; }`,
+          );
+        }
       });
     }
     if (palettePickMode) {
@@ -4644,6 +4770,7 @@ export default function App() {
         palettePickMode={palettePickMode}
         user={user}
         currentRole={currentRole}
+        onlineUsers={onlineUsers}
         onOpenLoginModal={() => setLoginModalOpen(true)}
         onSignOut={handleSignOut}
       />

@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Link2,
   Loader2,
@@ -132,12 +134,29 @@ export function BoardPage({
   const [submitting, setSubmitting] = useState(false);
   const [waShareBanner, setWaShareBanner] = useState<{ text: string; url: string } | null>(null);
 
-  // Weekly Friday Hutbe state (bilingual TR / DE + online fetch)
+  // Weekly Friday Hutbe state (bilingual TR / DE + online fetch + weekly archive navigation)
   const [hutbe, setHutbe] = useState<HutbeConfig>(() => loadHutbeConfig());
   const [hutbeEditing, setHutbeEditing] = useState(false);
   const [fetchingTr, setFetchingTr] = useState(false);
   const [fetchingDe, setFetchingDe] = useState(false);
+  const [navigatingWeek, setNavigatingWeek] = useState(false);
   const [hutbeMsg, setHutbeMsg] = useState<string | null>(null);
+  const [hutbeWeekCache, setHutbeWeekCache] = useState<
+    Record<
+      string,
+      {
+        titleTr?: string;
+        bodyTr?: string;
+        resolvedUrlTr?: string;
+        hutbeNumberTr?: number;
+        titleDe?: string;
+        bodyDe?: string;
+        resolvedUrlDe?: string;
+        hutbeNumberDe?: number;
+        date?: string;
+      }
+    >
+  >({});
 
   const [pushPerm, setPushPerm] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
@@ -164,20 +183,30 @@ export function BoardPage({
     });
   };
 
-  const fetchHutbeOnline = async (side: 'tr' | 'de', silent = false) => {
+  const fetchHutbeOnline = async (
+    side: 'tr' | 'de',
+    silent = false,
+    specificHutbeId?: number,
+  ) => {
     const fallbackUrl = side === 'tr' ? DEFAULT_HUTBE_URL_TR : DEFAULT_HUTBE_URL_DE;
     const targetUrl = (side === 'tr' ? hutbe.urlTr : hutbe.urlDe).trim() || fallbackUrl;
     if (side === 'tr') setFetchingTr(true);
     else setFetchingDe(true);
     if (!silent) setHutbeMsg(null);
     try {
-      const resp = await fetch(`/api/hutbe?lang=${side}&url=${encodeURIComponent(targetUrl)}`);
+      const idParam =
+        specificHutbeId && specificHutbeId > 0 ? `&hutbeId=${specificHutbeId}` : '';
+      const resp = await fetch(
+        `/api/hutbe?lang=${side}&url=${encodeURIComponent(targetUrl)}${idParam}`,
+      );
       const data = (await resp.json()) as {
         ok?: boolean;
         title?: string;
         text?: string;
         resolvedUrl?: string;
         hutbeNumber?: number;
+        latestId?: number;
+        availableIds?: number[];
         date?: string;
         isPdf?: boolean;
         error?: string;
@@ -186,26 +215,52 @@ export function BoardPage({
         if (!silent) {
           setHutbeMsg(data.error || 'Hutbe linki okunamadı. Metni elle yapıştırabilirsiniz.');
         }
-        return false;
+        return null;
       }
-      if (side === 'tr') {
-        updateHutbeField({
-          urlTr: targetUrl,
-          resolvedUrlTr: data.resolvedUrl || targetUrl,
-          hutbeNumberTr: data.hutbeNumber,
-          titleTr: data.title || hutbe.titleTr || 'Cuma Hutbesi',
-          bodyTr: data.text || hutbe.bodyTr,
-          date: data.date || hutbe.date || todayIso(),
-        });
-      } else {
-        updateHutbeField({
-          urlDe: targetUrl,
-          resolvedUrlDe: data.resolvedUrl || targetUrl,
-          hutbeNumberDe: data.hutbeNumber,
-          titleDe: data.title || hutbe.titleDe || 'Freitagspredigt',
-          bodyDe: data.text || hutbe.bodyDe,
-          date: data.date || hutbe.date || todayIso(),
-        });
+      const nextPatch: Partial<HutbeConfig> =
+        side === 'tr'
+          ? {
+              urlTr: targetUrl,
+              resolvedUrlTr: data.resolvedUrl || targetUrl,
+              hutbeNumberTr: data.hutbeNumber,
+              ...(data.latestId ? { latestIdTr: data.latestId } : {}),
+              ...(data.availableIds?.length ? { availableIdsTr: data.availableIds } : {}),
+              titleTr: data.title || hutbe.titleTr || 'Cuma Hutbesi',
+              bodyTr: data.text || hutbe.bodyTr,
+              date: data.date || hutbe.date || todayIso(),
+            }
+          : {
+              urlDe: targetUrl,
+              resolvedUrlDe: data.resolvedUrl || targetUrl,
+              hutbeNumberDe: data.hutbeNumber,
+              ...(data.latestId ? { latestIdDe: data.latestId } : {}),
+              ...(data.availableIds?.length ? { availableIdsDe: data.availableIds } : {}),
+              titleDe: data.title || hutbe.titleDe || 'Freitagspredigt',
+              bodyDe: data.text || hutbe.bodyDe,
+              date: data.date || hutbe.date || todayIso(),
+            };
+      updateHutbeField(nextPatch);
+      if (data.hutbeNumber) {
+        setHutbeWeekCache((prev) => ({
+          ...prev,
+          [String(data.hutbeNumber)]: {
+            ...(prev[String(data.hutbeNumber)] || {}),
+            ...(side === 'tr'
+              ? {
+                  titleTr: data.title,
+                  bodyTr: data.text,
+                  resolvedUrlTr: data.resolvedUrl,
+                  hutbeNumberTr: data.hutbeNumber,
+                }
+              : {
+                  titleDe: data.title,
+                  bodyDe: data.text,
+                  resolvedUrlDe: data.resolvedUrl,
+                  hutbeNumberDe: data.hutbeNumber,
+                }),
+            ...(data.date ? { date: data.date } : {}),
+          },
+        }));
       }
       if (!silent) {
         const numTxt = data.hutbeNumber ? ` (#${data.hutbeNumber})` : '';
@@ -215,14 +270,14 @@ export function BoardPage({
               ? 'PDF bağlantısı kaydedildi — PDF metnini gerekirse aşağıya yapıştırın.'
               : 'PDF-Link gespeichert — Text bei Bedarf unten einfügen.'
             : side === 'tr'
-            ? `Son Türkçe hutbe${numTxt} başarıyla çekildi.`
-            : `Aktuelle deutsche Predigt${numTxt} erfolgreich abgerufen.`,
+            ? `Türkçe hutbe${numTxt} başarıyla çekildi.`
+            : `Deutsche Predigt${numTxt} erfolgreich abgerufen.`,
         );
       }
-      return true;
+      return data;
     } catch {
       if (!silent) setHutbeMsg('Bağlantı hatası: linkten çekilemedi.');
-      return false;
+      return null;
     } finally {
       if (side === 'tr') setFetchingTr(false);
       else setFetchingDe(false);
@@ -231,24 +286,110 @@ export function BoardPage({
 
   const fetchLatestHutbeBoth = async () => {
     setHutbeMsg(null);
-    const [okTr, okDe] = await Promise.all([
-      fetchHutbeOnline('tr', true),
-      fetchHutbeOnline('de', true),
-    ]);
-    if (okTr && okDe) {
-      setHutbeMsg(
-        lang === 'de'
-          ? 'Aktuelle Freitagspredigt erfolgreich auf Türkisch und Deutsch abgerufen.'
-          : 'Bu haftanın en güncel hutbesi Türkçe ve Almanca olarak çekildi.',
-      );
-    } else if (okTr || okDe) {
-      setHutbeMsg(
-        okTr
-          ? 'Türkçe hutbe çekildi, Almanca link kontrol edilmeli.'
-          : 'Almanca hutbe çekildi, Türkçe link kontrol edilmeli.',
-      );
+    setNavigatingWeek(true);
+    try {
+      const [resTr, resDe] = await Promise.all([
+        fetchHutbeOnline('tr', true),
+        fetchHutbeOnline('de', true),
+      ]);
+      if (resTr && resDe) {
+        setHutbeMsg(
+          lang === 'de'
+            ? 'Aktuelle Freitagspredigt erfolgreich auf Türkisch und Deutsch abgerufen.'
+            : 'Bu haftanın en güncel hutbesi Türkçe ve Almanca olarak çekildi.',
+        );
+      } else if (resTr || resDe) {
+        setHutbeMsg(
+          resTr
+            ? 'Türkçe hutbe çekildi, Almanca link kontrol edilmeli.'
+            : 'Almanca hutbe çekildi, Türkçe link kontrol edilmeli.',
+        );
+      } else {
+        setHutbeMsg('DITIB sitesinden hutbe çekilemedi. Linkleri kontrol edip tekrar deneyin.');
+      }
+    } finally {
+      setNavigatingWeek(false);
+    }
+  };
+
+  const currentHutbeId = hutbe.hutbeNumberTr || hutbe.hutbeNumberDe;
+  const knownLatestId =
+    hutbe.latestIdTr ||
+    hutbe.latestIdDe ||
+    (hutbe.availableIdsTr?.length ? hutbe.availableIdsTr[0] : undefined) ||
+    (hutbe.availableIdsDe?.length ? hutbe.availableIdsDe[0] : undefined) ||
+    currentHutbeId;
+
+  const isCurrentWeek =
+    !currentHutbeId || !knownLatestId || currentHutbeId >= knownLatestId;
+
+  const stepHutbeWeek = async (direction: 'prev' | 'next' | 'current') => {
+    setHutbeMsg(null);
+    if (direction === 'current') {
+      await fetchLatestHutbeBoth();
+      return;
+    }
+    const baseId = currentHutbeId;
+    if (!baseId) {
+      await fetchLatestHutbeBoth();
+      return;
+    }
+    const combinedIds = Array.from(
+      new Set([...(hutbe.availableIdsTr || []), ...(hutbe.availableIdsDe || [])]),
+    ).sort((a, b) => b - a);
+
+    let targetId: number | undefined;
+    if (combinedIds.length > 0) {
+      const idx = combinedIds.indexOf(baseId);
+      if (idx !== -1) {
+        if (direction === 'prev') {
+          targetId = combinedIds[idx + 1] ?? baseId - 1;
+        } else {
+          targetId = idx > 0 ? combinedIds[idx - 1] : undefined;
+        }
+      } else {
+        targetId = direction === 'prev' ? baseId - 1 : baseId + 1;
+      }
     } else {
-      setHutbeMsg('DITIB sitesinden hutbe çekilemedi. Linkleri kontrol edip tekrar deneyin.');
+      targetId = direction === 'prev' ? baseId - 1 : baseId + 1;
+    }
+
+    if (!targetId || targetId < 1) return;
+    if (direction === 'next' && knownLatestId && targetId > knownLatestId) {
+      return;
+    }
+
+    const cached = hutbeWeekCache[String(targetId)];
+    if (cached && (cached.bodyTr || cached.bodyDe)) {
+      updateHutbeField({
+        ...(cached.titleTr ? { titleTr: cached.titleTr } : {}),
+        ...(cached.bodyTr ? { bodyTr: cached.bodyTr } : {}),
+        ...(cached.resolvedUrlTr ? { resolvedUrlTr: cached.resolvedUrlTr } : {}),
+        ...(cached.hutbeNumberTr ? { hutbeNumberTr: cached.hutbeNumberTr } : {}),
+        ...(cached.titleDe ? { titleDe: cached.titleDe } : {}),
+        ...(cached.bodyDe ? { bodyDe: cached.bodyDe } : {}),
+        ...(cached.resolvedUrlDe ? { resolvedUrlDe: cached.resolvedUrlDe } : {}),
+        ...(cached.hutbeNumberDe ? { hutbeNumberDe: cached.hutbeNumberDe } : {}),
+        ...(cached.date ? { date: cached.date } : {}),
+      });
+      return;
+    }
+
+    setNavigatingWeek(true);
+    try {
+      const [resTr, resDe] = await Promise.all([
+        fetchHutbeOnline('tr', true, targetId),
+        fetchHutbeOnline('de', true, targetId),
+      ]);
+      if (!resTr && !resDe) {
+        setHutbeMsg(
+          lang === 'de'
+            ? `Predigt #${targetId} konnte nicht geladen werden.`
+            : `Hutbe #${targetId} yüklenemedi.`,
+        );
+      }
+    } finally {
+      setNavigatingWeek(false);
     }
   };
 
@@ -444,7 +585,11 @@ export function BoardPage({
       )}
 
       {/* Weekly Friday Hutbe Section (Bilingual TR + DE + Online Link Fetch) */}
-      <section className="bg-white border border-[#0B2D59]/25 rounded-2xl p-5 space-y-4">
+      <section
+        data-color-id="hutbe-section"
+        data-color-label="Cuma Hutbesi Bölümü"
+        className="bg-white border border-[#0B2D59]/25 rounded-2xl p-5 space-y-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#0B2D59]/10 text-[#0B2D59] flex items-center justify-center shrink-0">
@@ -467,37 +612,87 @@ export function BoardPage({
             </div>
           </div>
 
-          {isAdmin && (
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Weekly navigation: Önceki Hafta < Bu Hafta > Sonraki Hafta */}
+            <div className="inline-flex items-center rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] p-0.5 text-xs font-semibold">
               <button
                 type="button"
-                disabled={fetchingTr || fetchingDe}
-                onClick={fetchLatestHutbeBoth}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#E3010B] hover:bg-[#B80009] text-white cursor-pointer disabled:opacity-60"
+                disabled={navigatingWeek || fetchingTr || fetchingDe || (currentHutbeId !== undefined && currentHutbeId <= 1)}
+                onClick={() => void stepHutbeWeek('prev')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[#14181F] hover:bg-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                title={lang === 'de' ? 'Vorherige Woche' : lang === 'ar' ? 'الأسبوع السابق' : 'Önceki Hafta'}
               >
-                {fetchingTr || fetchingDe ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
-                {lang === 'de' ? 'Aktuelle Predigt abrufen (TR+DE)' : 'Son Hutbeyi Çek (TR+DE)'}
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {lang === 'de' ? 'Vorherige' : lang === 'ar' ? 'السابق' : 'Önceki Hafta'}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() => setHutbeEditing((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+                disabled={navigatingWeek || fetchingTr || fetchingDe}
+                onClick={() => void stepHutbeWeek('current')}
+                className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                  isCurrentWeek
+                    ? 'bg-white text-[#0B2D59] shadow-xs'
+                    : 'text-[#525B68] hover:bg-white hover:text-[#14181F]'
+                }`}
               >
-                <Link2 className="w-3.5 h-3.5" />
-                {hutbeEditing ? (lang === 'de' ? 'Schließen' : 'Kapat') : (lang === 'de' ? 'Link / Text bearbeiten' : 'Link / Metin Düzenle')}
+                {navigatingWeek ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin inline" />
+                ) : lang === 'de' ? (
+                  'Diese Woche'
+                ) : lang === 'ar' ? (
+                  'هذا الأسبوع'
+                ) : (
+                  'Bu Hafta'
+                )}
               </button>
-              {(hutbe.titleTr || hutbe.titleDe) && (
+              <button
+                type="button"
+                disabled={navigatingWeek || fetchingTr || fetchingDe || isCurrentWeek}
+                onClick={() => void stepHutbeWeek('next')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[#14181F] hover:bg-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                title={lang === 'de' ? 'Nächste Woche' : lang === 'ar' ? 'الأسبوع القادم' : 'Sonraki Hafta'}
+              >
+                <span className="hidden sm:inline">
+                  {lang === 'de' ? 'Nächste' : lang === 'ar' ? 'القادم' : 'Sonraki Hafta'}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {isAdmin && (
+              <>
                 <button
                   type="button"
-                  onClick={publishHutbeToBoard}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#0B2D59] hover:bg-[#092347] text-white cursor-pointer"
+                  disabled={fetchingTr || fetchingDe}
+                  onClick={fetchLatestHutbeBoth}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#E3010B] hover:bg-[#B80009] text-white cursor-pointer disabled:opacity-60"
                 >
-                  <Pin className="w-3.5 h-3.5" />
-                  {lang === 'de' ? 'Auf Pinnwand' : 'Panoya Sabitle'}
+                  {fetchingTr || fetchingDe ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
+                  {lang === 'de' ? 'Aktuelle Predigt abrufen (TR+DE)' : 'Son Hutbeyi Çek (TR+DE)'}
                 </button>
-              )}
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => setHutbeEditing((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  {hutbeEditing ? (lang === 'de' ? 'Schließen' : 'Kapat') : (lang === 'de' ? 'Link / Text bearbeiten' : 'Link / Metin Düzenle')}
+                </button>
+                {(hutbe.titleTr || hutbe.titleDe) && (
+                  <button
+                    type="button"
+                    onClick={publishHutbeToBoard}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#0B2D59] hover:bg-[#092347] text-white cursor-pointer"
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                    {lang === 'de' ? 'Auf Pinnwand' : 'Panoya Sabitle'}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
         {hutbeMsg && (
@@ -584,7 +779,11 @@ export function BoardPage({
 
         {(hutbe.titleTr || hutbe.bodyTr || hutbe.titleDe || hutbe.bodyDe || hutbe.urlTr || hutbe.urlDe) ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 rounded-xl bg-[#FDF2F2]/60 border border-[#E3010B]/20 space-y-2">
+            <div
+              data-color-id="hutbe-tr-card"
+              data-color-label="Türkçe Hutbe Kutusu"
+              className="p-4 rounded-xl bg-[#FDF2F2]/60 border border-[#E3010B]/20 space-y-2"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wide text-[#E3010B]">
                   Türkçe{hutbe.hutbeNumberTr ? ` · #${hutbe.hutbeNumberTr}` : ''}
@@ -605,7 +804,11 @@ export function BoardPage({
                 {hutbe.bodyTr || hutbe.urlTr}
               </p>
             </div>
-            <div className="p-4 rounded-xl bg-[#EFF6FF]/60 border border-[#0B2D59]/20 space-y-2">
+            <div
+              data-color-id="hutbe-de-card"
+              data-color-label="Almanca Hutbe Kutusu"
+              className="p-4 rounded-xl bg-[#EFF6FF]/60 border border-[#0B2D59]/20 space-y-2"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wide text-[#0B2D59]">
                   Deutsch{hutbe.hutbeNumberDe ? ` · #${hutbe.hutbeNumberDe}` : ''}
@@ -638,7 +841,11 @@ export function BoardPage({
 
       {/* Automatic Religious Days & Nights */}
       {religiousDays.length > 0 && (
-        <section className="bg-white border border-[#15803D]/30 rounded-2xl p-5 space-y-3">
+        <section
+          data-color-id="religious-days-section"
+          data-color-label="Dini Günler Bölümü"
+          className="bg-white border border-[#15803D]/30 rounded-2xl p-5 space-y-3"
+        >
           <div className="flex items-center gap-2 text-[#15803D]">
             <Moon className="w-4 h-4" />
             <h2 className="text-sm font-semibold">
@@ -655,6 +862,8 @@ export function BoardPage({
               return (
                 <div
                   key={rd.id}
+                  data-color-id={`religious-day-${rd.id}`}
+                  data-color-label={`Dini Gün: ${rd.title[lang]}`}
                   className={`rounded-xl border p-3.5 space-y-1 ${
                     days <= 14
                       ? 'bg-[#FDF2F2] border-[#E3010B]/35'

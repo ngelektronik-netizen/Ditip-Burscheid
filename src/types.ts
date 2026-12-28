@@ -570,6 +570,10 @@ export interface HutbeConfig {
   resolvedUrlDe?: string;
   hutbeNumberTr?: number;
   hutbeNumberDe?: number;
+  latestIdTr?: number;
+  latestIdDe?: number;
+  availableIdsTr?: number[];
+  availableIdsDe?: number[];
   titleTr: string;
   titleDe: string;
   bodyTr: string;
