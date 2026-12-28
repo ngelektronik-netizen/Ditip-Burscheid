@@ -40,7 +40,7 @@ const TAB_LABELS: Record<NavTab, Record<Language, string>> = {
   association: { tr: 'Dernek', de: 'Verein', ar: 'الجمعية' },
   profile: { tr: 'Profilim', de: 'Mein Profil', ar: 'ملفي الشخصي' },
   revisions: { tr: 'Revizyonlar', de: 'Revisionen', ar: 'السجل' },
-  access: { tr: 'Roller & Onay', de: 'Rollen & Login', ar: 'الصلاحيات' },
+  access: { tr: 'Login', de: 'Login', ar: 'Login' },
 };
 
 const HOME_SUB_LABELS: Record<HomeSubTab, Record<Language, string>> = {

@@ -15,8 +15,13 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { CheckCircle2, Info, X } from 'lucide-react';
+import { Bell, CheckCircle2, Info, X } from 'lucide-react';
 import { BoardLoginCard } from './components/BoardLoginCard';
+import {
+  DeployStatusBanner,
+  type CloudflareDeployStatus,
+  type GitHubSyncReport,
+} from './components/DeployStatusBanner';
 import type { ImportedMemberDraft } from './components/ExcelImportModal';
 import { ExcelTabBar, type ExcelTabItem } from './components/ExcelTabBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -30,7 +35,10 @@ import {
 import { TopBar } from './components/TopBar';
 import { TRANSLATIONS } from './i18n';
 import {
+  adminChangeUserPassword,
+  adminCreateUsernameAccount,
   auth,
+  changeOwnPassword,
   db,
   handleFirestoreError,
   makeSafeId,
@@ -46,6 +54,16 @@ import {
   signOutUser,
   testConnection,
 } from './lib/firebase';
+import {
+  formatPortalRoleLabel,
+  getPortalRoleOption,
+  isSyntheticEmail,
+  normalizePortalRole,
+  sanitizeUsername,
+  usernameToSyntheticEmail,
+  type PortalRoleKey,
+} from './lib/authRoles';
+import { belongsToLedgerScope } from './lib/finance';
 import {
   formatMemberNo,
   getNextMemberNumber,
@@ -274,6 +292,63 @@ export default function App() {
   const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
   const [staffAdmins, setStaffAdmins] = useState<AdminUserRecord[]>([]);
 
+  // Real-time push notification state for incoming "Login anfordern" requests
+  const seenPendingUidsRef = useRef<Set<string>>(new Set());
+  const pendingInitializedRef = useRef(false);
+  const [incomingLoginAlert, setIncomingLoginAlert] = useState<AccessRequest | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported',
+  );
+
+  // GitHub source sync & Cloudflare deploy status report
+  const [deployReport, setDeployReport] = useState<GitHubSyncReport | null>(null);
+  const deployPollTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (deployPollTimerRef.current) {
+        window.clearTimeout(deployPollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const playLoginAlertChime = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.36);
+    } catch {
+      // Audio may be blocked until user interaction
+    }
+  }, []);
+
+  const handleRequestNotificationPermission = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationPermission('unsupported');
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotificationPermission(result);
+    } catch {
+      // Ignore permission request errors
+    }
+  }, []);
+
   // Public data & Islamic schedule
   const [publicConfig, setPublicConfig] = useState<PublicConfig>(DEFAULT_PUBLIC_CONFIG);
   const [livePrayerTimes, setLivePrayerTimes] = useState<PrayerTimes>(DEFAULT_PUBLIC_CONFIG.prayerTimes);
@@ -323,6 +398,8 @@ export default function App() {
   const [membersSubTabTrigger, setMembersSubTabTrigger] = useState(0);
   const [kasseSubTab, setKasseSubTab] = useState<KasseSubTab>('all');
   const [kasseSubTabTrigger, setKasseSubTabTrigger] = useState(0);
+  const [finanzSubTab, setFinanzSubTab] = useState<KasseSubTab>('all');
+  const [finanzSubTabTrigger, setFinanzSubTabTrigger] = useState(0);
   const [ownLocalPhoto, setOwnLocalPhoto] = useState<string | null>(null);
   const [subTabColors, setSubTabColors] = useState<Record<string, string>>(() => {
     try {
@@ -388,6 +465,12 @@ export default function App() {
 
   const canViewPage = useCallback(
     (page: NavTab): boolean => {
+      if (isSuperAdmin) return true;
+      // If admin explicitly configured a checkbox for this user on this page, obey it!
+      const explicitPerm = myCustomPerm?.pages?.[page as PermissionPage];
+      if (explicitPerm !== undefined) {
+        return Boolean(explicitPerm.view);
+      }
       if (
         page === 'home' ||
         page === 'board' ||
@@ -401,13 +484,16 @@ export default function App() {
         return true;
       }
       if (page === 'profile') return Boolean(user);
-      if (page === 'revisions') return isSuperAdmin || isDesignatedApprover;
-      if (page === 'access') return isSuperAdmin || isDesignatedApprover;
-      if (page === 'kasse' || page === 'finanz' || page === 'reports') {
-        if (isStaff) return true;
-        return Boolean(myCustomPerm?.pages?.[page === 'finanz' ? 'kasse' : page]?.view);
+      if (page === 'revisions') return isDesignatedApprover;
+      if (page === 'access') return isDesignatedApprover;
+      if (page === 'kasse') {
+        if (myCustomPerm?.displayRole === 'finanz') return false;
+        return isStaff;
       }
-      if (myCustomPerm?.pages?.[page as PermissionPage]?.view) return true;
+      if (page === 'finanz' || page === 'reports') {
+        if (myCustomPerm?.displayRole === 'kasse') return false;
+        return isStaff;
+      }
       if (isStaff) {
         return true;
       }
@@ -422,9 +508,14 @@ export default function App() {
   const canEditPage = useCallback(
     (page: PermissionPage): boolean => {
       if (isSuperAdmin) return true;
-      if (myCustomPerm?.pages?.[page]?.edit) return true;
+      const explicitPerm = myCustomPerm?.pages?.[page];
+      if (explicitPerm !== undefined) {
+        return Boolean(explicitPerm.edit);
+      }
       if (page === 'profile') return Boolean(user);
-      if (page === 'kasse' || page === 'reports') return isTreasurerOrAbove;
+      if (page === 'kasse') return isTreasurerOrAbove && myCustomPerm?.displayRole !== 'finanz';
+      if (page === 'finanz' || page === 'reports') return isTreasurerOrAbove && myCustomPerm?.displayRole !== 'kasse';
+      if (page === 'revisions' || page === 'access') return isDesignatedApprover;
       if (
         page === 'home' ||
         page === 'board' ||
@@ -439,7 +530,7 @@ export default function App() {
       }
       return false;
     },
-    [isManagerOrAbove, isSuperAdmin, isTreasurerOrAbove, myCustomPerm, user],
+    [isDesignatedApprover, isManagerOrAbove, isSuperAdmin, isTreasurerOrAbove, myCustomPerm, user],
   );
 
   const recordRevision = useCallback(
@@ -539,7 +630,9 @@ export default function App() {
         void setDoc(doc(db, 'userPermissions', permDocId), {
           email: key.slice(0, 180),
           uid: (rec.uid || '').slice(0, 128),
+          username: (rec.username || '').slice(0, 40),
           displayName: (rec.displayName || '').slice(0, 120),
+          displayRole: (rec.displayRole || '').slice(0, 40),
           canApproveLogins: Boolean(rec.canApproveLogins),
           staffRole: rec.staffRole || '',
           pages: rec.pages || {},
@@ -942,9 +1035,10 @@ export default function App() {
     });
   }, [publicConfig.prayerTimes]);
 
-  // Auth listener resolving all 5 roles
+  // Auth listener resolving all 9 portal roles (real verified emails + approved synthetic username accounts)
   const resolveUserRole = useCallback(async (u: User | null) => {
-    if (!u || !u.emailVerified) {
+    const trusted = Boolean(u && (u.emailVerified || isSyntheticEmail(u.email)));
+    if (!u || !trusted) {
       setCurrentRole('guest');
       setMyAccessRequest(null);
       return;
@@ -1449,8 +1543,8 @@ export default function App() {
 
   // Live listener for own admin role, access request approval, and granular permissions
   const currentUid = user?.uid || '';
-  const currentVerified = Boolean(user?.emailVerified);
   const currentEmailLower = (user?.email || '').trim().toLowerCase();
+  const currentVerified = Boolean(user && (user.emailVerified || isSyntheticEmail(currentEmailLower)));
 
   useEffect(() => {
     if (!authReady || !currentUid) return;
@@ -1527,7 +1621,9 @@ export default function App() {
           const data = d.data() as {
             email?: string;
             uid?: string;
+            username?: string;
             displayName?: string;
+            displayRole?: string;
             canApproveLogins?: boolean;
             staffRole?: string;
             pages?: PagePermissionMap;
@@ -1546,7 +1642,9 @@ export default function App() {
           next[emailKey] = {
             email: emailKey,
             uid: data.uid || undefined,
+            username: data.username || undefined,
             displayName: data.displayName || undefined,
+            displayRole: data.displayRole || undefined,
             canApproveLogins: Boolean(data.canApproveLogins),
             staffRole: validStaffRole,
             pages: data.pages || {},
@@ -1701,9 +1799,45 @@ export default function App() {
         onSnapshot(
           query(collection(db, 'accessRequests'), limit(200)),
           (snap) => {
-            setAccessRequests(
-              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AccessRequest, 'id'>) })),
-            );
+            const list = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<AccessRequest, 'id'>),
+            }));
+            setAccessRequests(list);
+
+            const pendingList = list.filter((r) => r.status === 'pending');
+            if (!pendingInitializedRef.current) {
+              seenPendingUidsRef.current = new Set(pendingList.map((r) => r.uid));
+              pendingInitializedRef.current = true;
+            } else {
+              const newlyAdded = pendingList.find((r) => !seenPendingUidsRef.current.has(r.uid));
+              seenPendingUidsRef.current = new Set(pendingList.map((r) => r.uid));
+              if (newlyAdded) {
+                setIncomingLoginAlert(newlyAdded);
+                playLoginAlertChime();
+                if (
+                  typeof window !== 'undefined' &&
+                  'Notification' in window &&
+                  Notification.permission === 'granted'
+                ) {
+                  try {
+                    const n = new Notification('Yeni Login Talebi · DITIB Burscheid', {
+                      body: `${newlyAdded.displayName || 'Kullanıcı'}${
+                        newlyAdded.username ? ` (@${newlyAdded.username})` : ''
+                      } — ${formatPortalRoleLabel(newlyAdded.requestedRole, lang)}`,
+                    });
+                    n.onclick = () => {
+                      window.focus();
+                      setActiveTab('access');
+                      setIncomingLoginAlert(null);
+                      n.close();
+                    };
+                  } catch {
+                    // Browser notification failed gracefully; in-app popup still visible
+                  }
+                }
+              }
+            }
           },
           () => {},
         ),
@@ -1951,8 +2085,166 @@ export default function App() {
     }
   };
 
-  const handleRefreshAll = async () => {
+  const syncBackupToGithub = async (
+    fbLabel: string,
+  ): Promise<{ ok: boolean; skipped?: boolean; configured?: boolean; message?: string }> => {
+    if (!user || !isStaff) {
+      return { ok: false, configured: githubStatus.configured };
+    }
+    const payload = {
+      ...buildBackupPayload(),
+      layoutOrder,
+      customPermissions,
+      revisionCount: revisions.length + 1,
+    };
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/github-sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        payload,
+        commitMessage: `Ditib Burscheid sync (${members.length} members, ${transactions.length} tx)`,
+      }),
+    });
+    const result = (await resp.json()) as {
+      ok?: boolean;
+      skipped?: boolean;
+      configured?: boolean;
+      commitSha?: string;
+      repo?: string;
+      message?: string;
+    };
+
+    const logId = makeSafeId('sync');
+    if (result.ok) {
+      await setDoc(doc(db, 'syncLogs', logId), {
+        status: 'success',
+        commitSha: String(result.commitSha || '').slice(0, 80),
+        targetRepo: String(result.repo || '').slice(0, 160),
+        summary: result.skipped
+          ? `${fbLabel} · GitHub yedek güncel`
+          : `${fbLabel} · GitHub ✓ · ${members.length} members · ${transactions.length} tx`,
+        memberCount: members.length,
+        txCount: transactions.length,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+      return { ok: true, skipped: Boolean(result.skipped), configured: true };
+    }
+    if (result.configured === false) {
+      await setDoc(doc(db, 'syncLogs', logId), {
+        status: 'unconfigured',
+        summary: `${fbLabel} · GitHub token pending`,
+        memberCount: members.length,
+        txCount: transactions.length,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+      return { ok: false, configured: false };
+    }
+    await setDoc(doc(db, 'syncLogs', logId), {
+      status: 'error',
+      summary: `${fbLabel} · ${String(result.message || 'Sync error').slice(0, 340)}`,
+      memberCount: members.length,
+      txCount: transactions.length,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+    });
+    return { ok: false, configured: true, message: result.message || 'Sync failed' };
+  };
+
+  const checkCloudflareDeployStatus = async (commitSha: string, attempt = 0) => {
+    if (!user || !isOwnerAdminEmail(user.email) || !commitSha) return;
+    if (deployPollTimerRef.current) {
+      window.clearTimeout(deployPollTimerRef.current);
+      deployPollTimerRef.current = null;
+    }
+    setDeployReport((prev) => (prev ? { ...prev, checkingCloudflare: true } : prev));
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch(`/api/github-deploy-status?sha=${encodeURIComponent(commitSha)}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        cloudflare?: CloudflareDeployStatus;
+      };
+      if (data.ok && data.cloudflare) {
+        const cf = data.cloudflare;
+        setDeployReport((prev) =>
+          prev && prev.source.commitSha === commitSha
+            ? { ...prev, cloudflare: cf, checkingCloudflare: false }
+            : prev,
+        );
+        // Auto-poll while Cloudflare build is waiting/running (up to ~80s)
+        if ((cf.state === 'waiting' || cf.state === 'pending') && attempt < 10) {
+          deployPollTimerRef.current = window.setTimeout(() => {
+            void checkCloudflareDeployStatus(commitSha, attempt + 1);
+          }, 8000);
+        }
+        return;
+      }
+    } catch {
+      // Ignore transient polling failures
+    }
+    setDeployReport((prev) => (prev ? { ...prev, checkingCloudflare: false } : prev));
+  };
+
+  const syncSourceToGithub = async () => {
+    if (!user) return null;
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/github-source-sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        commitMessage: `chore: update Ditib Burscheid (${new Date().toISOString().slice(0, 16).replace('T', ' ')})`,
+      }),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      configured?: boolean;
+      skipped?: boolean;
+      repo?: string;
+      branch?: string;
+      commitSha?: string;
+      commitUrl?: string;
+      changedCount?: number;
+      deletedCount?: number;
+      totalFiles?: number;
+      message?: string;
+      cloudflare?: CloudflareDeployStatus;
+    };
+    return { statusCode: resp.status, ...data };
+  };
+
+  const handleRefreshAll = async (options?: {
+    silentToast?: boolean;
+    fbLabel?: string;
+  }): Promise<{ ok: boolean; configured?: boolean; message?: string }> => {
     setIsRefreshing(true);
+    if (deployPollTimerRef.current) {
+      window.clearTimeout(deployPollTimerRef.current);
+      deployPollTimerRef.current = null;
+    }
+    const isOwner = Boolean(user && isOwnerAdminEmail(user.email));
+    const defaultRepo = githubStatus.repo || 'ngelektronik-netizen/Ditip-Burscheid';
+    const defaultBranch = githubStatus.branch || 'main';
+
+    if (isOwner) {
+      setDeployReport({
+        running: true,
+        backup: { status: 'idle' },
+        source: { status: 'idle', repo: defaultRepo, branch: defaultBranch },
+        cloudflare: null,
+      });
+    }
+
     try {
       await loadPublicData();
       if (isStaff || currentRole === 'member') {
@@ -1962,9 +2254,133 @@ export default function App() {
       setLivePrayerTimes(res.times);
       setPrayerSource(res.source);
       setHijriDate(res.hijriDate);
-      showToast(t.refreshedToast, 'info');
+
+      try {
+        const stResp = await fetch('/api/github-status');
+        if (stResp.ok) {
+          const st = (await stResp.json()) as GitHubSyncStatus;
+          setGithubStatus(st);
+        }
+      } catch {
+        // Keep current status if unreachable
+      }
+
+      let syncRes: { ok: boolean; skipped?: boolean; configured?: boolean; message?: string } = {
+        ok: false,
+      };
+      if (user && isStaff) {
+        // 1. Preserve existing JSON backup sync
+        syncRes = await syncBackupToGithub(options?.fbLabel || 'Güncelle');
+        if (isOwner) {
+          setDeployReport((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  backup: {
+                    status: syncRes.ok
+                      ? syncRes.skipped
+                        ? 'skipped'
+                        : 'ok'
+                      : syncRes.configured === false
+                      ? 'unconfigured'
+                      : 'error',
+                    message: syncRes.message,
+                  },
+                }
+              : prev,
+          );
+        }
+
+        // 2. Push source code files to GitHub main branch (owner admin only)
+        if (isOwner) {
+          const srcRes = await syncSourceToGithub();
+          if (srcRes) {
+            const nextStatus: GitHubSyncReport['source']['status'] = srcRes.ok
+              ? srcRes.skipped
+                ? 'skipped'
+                : 'ok'
+              : srcRes.configured === false
+              ? 'unconfigured'
+              : srcRes.statusCode === 403
+              ? 'forbidden'
+              : 'error';
+            setDeployReport((prev) => ({
+              running: false,
+              backup: prev?.backup || { status: syncRes.ok ? 'ok' : 'error' },
+              source: {
+                status: nextStatus,
+                repo: srcRes.repo || defaultRepo,
+                branch: srcRes.branch || defaultBranch,
+                commitSha: srcRes.commitSha,
+                commitUrl: srcRes.commitUrl,
+                changedCount: srcRes.changedCount,
+                deletedCount: srcRes.deletedCount,
+                totalFiles: srcRes.totalFiles,
+                message: srcRes.message,
+              },
+              cloudflare: srcRes.cloudflare || null,
+            }));
+
+            if (
+              srcRes.ok &&
+              srcRes.commitSha &&
+              (!srcRes.cloudflare ||
+                srcRes.cloudflare.state === 'waiting' ||
+                srcRes.cloudflare.state === 'pending')
+            ) {
+              deployPollTimerRef.current = window.setTimeout(() => {
+                void checkCloudflareDeployStatus(srcRes.commitSha!, 1);
+              }, 8000);
+            }
+
+            if (!options?.silentToast) {
+              if (srcRes.ok && srcRes.skipped) {
+                showToast(`${t.refreshedToast} · GitHub güncel (yeni commit gerekmedi)`, 'info');
+              } else if (srcRes.ok) {
+                showToast(
+                  `${t.refreshedToast} · GitHub ✓ (${srcRes.changedCount || 0} dosya gönderildi)`,
+                  'success',
+                );
+              } else if (srcRes.configured === false) {
+                showToast(`${t.refreshedToast} · ${t.githubNotConfigured}`, 'info');
+              } else {
+                showToast(`${t.refreshedToast} · GitHub: ${srcRes.message || 'Hata'}`, 'error');
+              }
+            }
+          }
+        } else if (!options?.silentToast) {
+          if (syncRes.ok) {
+            showToast(`${t.refreshedToast} · GitHub ✓`, 'success');
+          } else if (syncRes.configured === false) {
+            showToast(`${t.refreshedToast} · ${t.githubNotConfigured}`, 'info');
+          } else {
+            showToast(`${t.refreshedToast} · GitHub: ${syncRes.message || 'Sync failed'}`, 'error');
+          }
+        }
+      } else if (!options?.silentToast) {
+        showToast(t.refreshedToast, 'info');
+      }
+      return syncRes;
     } catch (err) {
-      showToast(`${t.errorPrefix}: ${err instanceof Error ? err.message : ''}`, 'error');
+      if (isOwner) {
+        setDeployReport((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: false,
+                source: {
+                  ...prev.source,
+                  status: 'error',
+                  message: err instanceof Error ? err.message : 'Sync failed',
+                },
+              }
+            : prev,
+        );
+      }
+      if (!options?.silentToast) {
+        showToast(`${t.errorPrefix}: ${err instanceof Error ? err.message : ''}`, 'error');
+      }
+      return { ok: false, message: err instanceof Error ? err.message : 'Refresh failed' };
     } finally {
       setIsRefreshing(false);
     }
@@ -2136,66 +2552,16 @@ export default function App() {
         console.warn('Firebase sync partial warning:', fbErr);
       }
 
-      // 2. Sync complete backup payload to GitHub
-      const payload = {
-        ...buildBackupPayload(),
-        layoutOrder,
-        customPermissions,
-        revisionCount: revisions.length + 1,
-      };
-      const idToken = await user.getIdToken();
-      const resp = await fetch('/api/github-sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          payload,
-          commitMessage: `Ditib Burscheid sync (${members.length} members, ${transactions.length} tx)`,
-        }),
-      });
-      const result = (await resp.json()) as {
-        ok?: boolean;
-        configured?: boolean;
-        commitSha?: string;
-        repo?: string;
-        message?: string;
-      };
-
-      const logId = makeSafeId('sync');
       const fbLabel = firebaseOk ? 'Firebase ✓' : 'Firebase ⚠';
+
+      // 2. Run Güncelle flow (refresh latest data + prayer times + GitHub status + /api/github-sync)
+      const result = await handleRefreshAll({ silentToast: true, fbLabel });
+
       if (result.ok) {
-        await setDoc(doc(db, 'syncLogs', logId), {
-          status: 'success',
-          commitSha: String(result.commitSha || '').slice(0, 80),
-          targetRepo: String(result.repo || '').slice(0, 160),
-          summary: `${fbLabel} · GitHub ✓ · ${members.length} members · ${transactions.length} tx`,
-          memberCount: members.length,
-          txCount: transactions.length,
-          createdBy: user.uid,
-          createdAt: serverTimestamp(),
-        });
         showToast(`${t.savedToast} · ${fbLabel} · GitHub ✓`, 'success');
       } else if (result.configured === false) {
-        await setDoc(doc(db, 'syncLogs', logId), {
-          status: 'unconfigured',
-          summary: `${fbLabel} · GitHub token pending`,
-          memberCount: members.length,
-          txCount: transactions.length,
-          createdBy: user.uid,
-          createdAt: serverTimestamp(),
-        });
         showToast(`${t.savedToast} · ${fbLabel} · ${t.githubNotConfigured}`, 'info');
       } else {
-        await setDoc(doc(db, 'syncLogs', logId), {
-          status: 'error',
-          summary: `${fbLabel} · ${String(result.message || 'Sync error').slice(0, 340)}`,
-          memberCount: members.length,
-          txCount: transactions.length,
-          createdBy: user.uid,
-          createdAt: serverTimestamp(),
-        });
         showToast(`${fbLabel} · GitHub: ${result.message || 'Sync failed'}`, 'error');
       }
 
@@ -2292,44 +2658,46 @@ export default function App() {
   const resolveLoginEmail = async (identifier: string): Promise<string> => {
     const trimmed = identifier.trim().toLowerCase();
     if (trimmed.includes('@')) return trimmed;
-    const cleanUsername = trimmed.replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+    const cleanUsername = sanitizeUsername(trimmed);
     if (cleanUsername.length < 3) {
       throw new Error(
         lang === 'de'
-          ? 'Bitte gültigen Benutzernamen oder E-Mail eingeben.'
+          ? 'Bitte gültigen Benutzernamen eingeben.'
           : lang === 'ar'
-          ? 'يرجى إدخال اسم مستخدم أو بريد إلكتروني صحيح.'
-          : 'Lütfen geçerli bir kullanıcı adı veya e-posta girin.',
+          ? 'يرجى إدخال اسم مستخدم صحيح.'
+          : 'Lütfen geçerli bir kullanıcı adı girin.',
       );
     }
-    const snap = await getDoc(doc(db, 'usernames', cleanUsername));
-    if (!snap.exists()) {
-      throw new Error(
-        lang === 'de'
-          ? 'Dieser Benutzername wurde nicht gefunden.'
-          : lang === 'ar'
-          ? 'اسم المستخدم غير موجود.'
-          : 'Bu kullanıcı adı bulunamadı. E-posta adresinizle giriş yapmayı deneyin.',
-      );
+    try {
+      const snap = await getDoc(doc(db, 'usernames', cleanUsername));
+      if (snap.exists()) {
+        const data = snap.data() as { email?: string };
+        if (data.email) return data.email;
+      }
+    } catch {
+      // Fallback to synthetic domain
     }
-    const data = snap.data() as { email?: string };
-    if (!data.email) {
-      throw new Error('Bu kullanıcı adına bağlı e-posta bulunamadı.');
-    }
-    return data.email;
+    return usernameToSyntheticEmail(cleanUsername);
   };
 
-  const handleEmailSignIn = async (identifier: string, password: string, rememberMe: boolean) => {
+  const handleEmailSignIn = async (
+    identifier: string,
+    password: string,
+    rememberMe: boolean,
+    selectedRole?: PortalRoleKey,
+  ) => {
     setAuthError(null);
     try {
       const targetEmail = await resolveLoginEmail(identifier);
       const signedInUser = await signInWithEmail(targetEmail, password, rememberMe);
       await resolveUserRole(signedInUser);
+      const isTrusted = signedInUser.emailVerified || isSyntheticEmail(signedInUser.email);
       if (isOwnerAdminEmail(signedInUser.email) && signedInUser.emailVerified) {
         setLoginModalOpen(false);
         showToast('Entwickler / Admin girişi başarılı.');
-      } else if (signedInUser.emailVerified) {
-        showToast('Giriş başarılı.');
+      } else if (isTrusted) {
+        const roleLabel = selectedRole ? formatPortalRoleLabel(selectedRole, lang) : '';
+        showToast(roleLabel ? `Giriş başarılı (${roleLabel}).` : 'Giriş başarılı.');
       }
     } catch (err) {
       setAuthError(friendlyAuthError(err));
@@ -2356,12 +2724,12 @@ export default function App() {
     input: RequestWithCredentialsInput,
   ): Promise<boolean> => {
     setAuthError(null);
-    const cleanUsername = input.username
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, '_')
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 32);
+    const cleanUsername = sanitizeUsername(input.username);
+    const authEmail =
+      input.email && input.email.trim()
+        ? input.email.trim().toLowerCase()
+        : usernameToSyntheticEmail(cleanUsername);
+    const isSynth = isSyntheticEmail(authEmail);
     try {
       // Ensure username is not already taken before creating Auth account
       const existingUsername = await getDoc(doc(db, 'usernames', cleanUsername));
@@ -2377,7 +2745,7 @@ export default function App() {
       }
 
       const newUser = await registerWithEmail(
-        input.email,
+        authEmail,
         input.password,
         input.displayName,
         input.rememberMe,
@@ -2385,14 +2753,14 @@ export default function App() {
 
       await setDoc(doc(db, 'usernames', cleanUsername), {
         username: cleanUsername,
-        email: input.email.trim().toLowerCase(),
+        email: authEmail,
         uid: newUser.uid,
         createdAt: serverTimestamp(),
       });
 
       await setDoc(doc(db, 'accessRequests', newUser.uid), {
         uid: newUser.uid,
-        email: input.email.trim().toLowerCase(),
+        email: authEmail,
         username: cleanUsername,
         displayName: input.displayName.trim().slice(0, 120),
         note: input.note.trim().slice(0, 500),
@@ -2406,10 +2774,12 @@ export default function App() {
 
       setUser(newUser);
       showToast(
-        lang === 'de'
+        isSynth
+          ? lang === 'de'
+            ? 'Login-Anfrage gesendet! Nach Freigabe können Sie sich direkt mit Benutzer & Passwort anmelden.'
+            : 'Giriş talebiniz onay için gönderildi! Onaylandığında kullanıcı adı ve şifrenizle giriş yapabilirsiniz.'
+          : lang === 'de'
           ? 'Login-Anfrage gesendet! Bitte E-Mail bestätigen und auf Freigabe warten.'
-          : lang === 'ar'
-          ? 'تم إرسال طلب الدخول! يرجى تأكيد البريد الإلكتروني وانتظار الموافقة.'
           : 'Giriş talebiniz onay için gönderildi! E-postanızı doğrulayıp onay bekleyebilirsiniz.',
         'info',
       );
@@ -2511,11 +2881,12 @@ export default function App() {
     allowedPages: PermissionPage[],
     permMatrix?: PagePermissionMap,
     canApproveLogins = false,
-    grantedRole: 'member' | 'manager' | 'treasurer' | 'admin' = 'member',
+    grantedRole: PortalRoleKey = 'member',
   ) => {
     if (!isSuperAdmin && !isDesignatedApprover) return;
+    const roleOpt = getPortalRoleOption(grantedRole);
     const ruleSafePages = allowedPages.filter((p) =>
-      ['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'].includes(p),
+      ['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'finanz', 'reports', 'association', 'profile', 'revisions', 'access'].includes(p),
     );
     try {
       if (isSuperAdmin) {
@@ -2525,13 +2896,13 @@ export default function App() {
           allowedPages: ruleSafePages,
           updatedAt: serverTimestamp(),
         });
-        if (grantedRole === 'manager' || grantedRole === 'treasurer' || grantedRole === 'admin') {
+        if (roleOpt.isStaffAdminDoc && roleOpt.firestoreAdminRole) {
           const existingAdmin = staffAdmins.find((a) => a.uid === req.uid);
           if (existingAdmin) {
             await updateDoc(doc(db, 'admins', req.uid), {
               email: req.email.trim().toLowerCase(),
               displayName: req.displayName.slice(0, 120),
-              role: grantedRole,
+              role: roleOpt.firestoreAdminRole,
               updatedAt: serverTimestamp(),
             });
           } else {
@@ -2539,13 +2910,13 @@ export default function App() {
               uid: req.uid,
               email: req.email.trim().toLowerCase(),
               displayName: req.displayName.slice(0, 120),
-              role: grantedRole,
+              role: roleOpt.firestoreAdminRole,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
         } else {
-          // If downgraded back to member, remove from staff admins if present
+          // Least-privilege roles (Üye, Denetleme, Danışma, K-Kolları, G-Kolları) use accessRequests allowedPages
           const existingAdmin = staffAdmins.find((a) => a.uid === req.uid);
           if (existingAdmin) {
             await deleteDoc(doc(db, 'admins', req.uid)).catch(() => {});
@@ -2556,17 +2927,20 @@ export default function App() {
         handleSaveCustomPermission(req.email, {
           email: req.email.trim().toLowerCase(),
           uid: req.uid,
+          username: req.username,
           displayName: req.displayName,
-          canApproveLogins,
+          displayRole: grantedRole,
+          canApproveLogins: canApproveLogins || roleOpt.canApproveLogins,
+          staffRole: roleOpt.isStaffAdminDoc ? roleOpt.firestoreAdminRole : undefined,
           pages: permMatrix,
           updatedAt: new Date().toISOString(),
         });
       }
       recordRevision(
         lang === 'de' ? 'Zugang freigegeben' : 'Giriş Onaylandı',
-        `${req.displayName} (${req.username ? `@${req.username} · ` : ''}${req.email}) → ${grantedRole}`,
+        `${req.displayName} (${req.username ? `@${req.username}` : req.email}) → ${formatPortalRoleLabel(grantedRole, lang)}`,
       );
-      showToast(`${req.displayName} (${grantedRole}) onaylandı.`);
+      showToast(`${req.displayName} (${formatPortalRoleLabel(grantedRole, lang)}) onaylandı.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
     }
@@ -2602,6 +2976,8 @@ export default function App() {
     displayName: string,
     role: AdminUserRecord['role'],
     explicitUid?: string,
+    displayRole?: PortalRoleKey,
+    username?: string,
   ) => {
     if (!isSuperAdmin) return;
     const cleanEmail = email.trim().toLowerCase();
@@ -2621,13 +2997,14 @@ export default function App() {
         : 'manager';
 
     try {
-      // 1) Always persist email-keyed invite in userPermissions (works with ZERO Firebase UID!)
       const existingPerm = customPermissions[cleanEmail];
       const permDocId = toSafeDocId(cleanEmail, 'perm');
       const nextPerm: CustomUserPermission = {
         email: cleanEmail,
         uid: resolvedUid || existingPerm?.uid || undefined,
+        username: username || existingPerm?.username || undefined,
         displayName: cleanName,
+        displayRole: displayRole || existingPerm?.displayRole || normalizePortalRole(mappedStaffRole),
         canApproveLogins:
           existingPerm?.canApproveLogins ||
           mappedStaffRole === 'developer' ||
@@ -2653,14 +3030,15 @@ export default function App() {
       await setDoc(doc(db, 'userPermissions', permDocId), {
         email: cleanEmail.slice(0, 180),
         uid: (resolvedUid || '').slice(0, 128),
+        username: (nextPerm.username || '').slice(0, 40),
         displayName: cleanName,
+        displayRole: (nextPerm.displayRole || '').slice(0, 40),
         canApproveLogins: Boolean(nextPerm.canApproveLogins),
         staffRole: mappedStaffRole,
         pages: nextPerm.pages,
         updatedAt: serverTimestamp(),
       });
 
-      // 2) If user UID is already known (existing login/request), activate admins/{uid} immediately!
       if (resolvedUid) {
         await setDoc(doc(db, 'admins', resolvedUid), {
           uid: resolvedUid,
@@ -2676,11 +3054,123 @@ export default function App() {
         resolvedUid
           ? t.savedToast
           : lang === 'de'
-          ? 'Rolle per E-Mail zugewiesen — aktiv beim nächsten Login.'
-          : 'Rol e-posta ile atandı — kişi giriş yapınca otomatik aktifleşecek.',
+          ? 'Rolle zugewiesen — aktiv beim nächsten Login.'
+          : 'Rol atandı — kişi giriş yapınca aktifleşecek.',
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `userPermissions/${cleanEmail}`);
+    }
+  };
+
+  const handleAdminCreateUsernameUser = async (input: {
+    displayName: string;
+    username: string;
+    password: string;
+    role: PortalRoleKey;
+    pages: PagePermissionMap;
+  }): Promise<{ ok: boolean; email?: string; error?: string }> => {
+    if (!isSuperAdmin) return { ok: false, error: 'Bu işlem için yetkiniz yok.' };
+    const cleanUsername = sanitizeUsername(input.username);
+    if (cleanUsername.length < 3) {
+      return { ok: false, error: 'Kullanıcı adı en az 3 karakter olmalıdır.' };
+    }
+    try {
+      const existingSnap = await getDoc(doc(db, 'usernames', cleanUsername));
+      if (existingSnap.exists()) {
+        return { ok: false, error: 'Bu kullanıcı adı zaten alınmış.' };
+      }
+
+      const created = await adminCreateUsernameAccount(
+        cleanUsername,
+        input.password,
+        input.displayName,
+      );
+      const roleOpt = getPortalRoleOption(input.role);
+      const ruleSafePages = (Object.keys(input.pages) as PermissionPage[]).filter(
+        (p) =>
+          input.pages[p]?.view &&
+          ['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'finanz', 'reports', 'association', 'profile', 'revisions', 'access'].includes(p),
+      );
+
+      await setDoc(doc(db, 'usernames', cleanUsername), {
+        username: cleanUsername,
+        email: created.email,
+        uid: created.uid,
+        createdAt: serverTimestamp(),
+      });
+
+      await setDoc(doc(db, 'accessRequests', created.uid), {
+        uid: created.uid,
+        email: created.email,
+        username: cleanUsername,
+        displayName: input.displayName.trim().slice(0, 120),
+        requestedRole: input.role,
+        requestedPages: ruleSafePages,
+        status: 'approved' as const,
+        allowedPages: ruleSafePages,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (roleOpt.isStaffAdminDoc && roleOpt.firestoreAdminRole) {
+        await setDoc(doc(db, 'admins', created.uid), {
+          uid: created.uid,
+          email: created.email,
+          displayName: input.displayName.trim().slice(0, 120),
+          role: roleOpt.firestoreAdminRole,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      handleSaveCustomPermission(created.email, {
+        email: created.email,
+        uid: created.uid,
+        username: cleanUsername,
+        displayName: input.displayName.trim().slice(0, 120),
+        displayRole: input.role,
+        canApproveLogins: roleOpt.canApproveLogins,
+        staffRole: roleOpt.isStaffAdminDoc ? roleOpt.firestoreAdminRole : undefined,
+        pages: input.pages,
+        updatedAt: new Date().toISOString(),
+      });
+
+      recordRevision(
+        lang === 'de' ? 'Benutzer erstellt' : 'Kullanıcı Oluşturuldu',
+        `${input.displayName} (@${cleanUsername}) → ${formatPortalRoleLabel(input.role, lang)}`,
+      );
+      showToast(`${input.displayName} (@${cleanUsername}) oluşturuldu.`);
+      return { ok: true, email: created.email };
+    } catch (err) {
+      return { ok: false, error: friendlyAuthError(err) };
+    }
+  };
+
+  const handleAdminChangeUserPassword = async (
+    emailOrUsername: string,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSuperAdmin) return { ok: false, error: 'Bu işlem için yetkiniz yok.' };
+    try {
+      await adminChangeUserPassword(emailOrUsername, currentPassword, newPassword);
+      showToast('Şifre başarıyla güncellendi.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: friendlyAuthError(err) };
+    }
+  };
+
+  const handleChangeOwnPassword = async (
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      await changeOwnPassword(currentPassword, newPassword);
+      showToast('Parolanız başarıyla güncellendi.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: friendlyAuthError(err) };
     }
   };
 
@@ -3551,67 +4041,162 @@ export default function App() {
     setActiveTab(tab);
   }, []);
 
+  const navTabLabels: Record<NavTab, string> = useMemo(
+    () => ({
+      home: t.navHome,
+      board: t.navBoard,
+      qibla: lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble',
+      vorstand: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'الإدارة' : 'Yönetim',
+      women: lang === 'de' ? 'Frauenabteilung' : lang === 'ar' ? 'النساء' : 'Kadın Kolları',
+      youth: lang === 'de' ? 'Jugendabteilung' : lang === 'ar' ? 'الشباب' : 'Gençlik Kolları',
+      gallery: lang === 'de' ? 'Galerie' : lang === 'ar' ? 'المعرض' : 'Resim Galerisi',
+      members: t.navMembers,
+      kasse: t.navKasse,
+      finanz: 'Finanz',
+      reports: t.navReports,
+      association: t.navAssociation,
+      profile: lang === 'de' ? 'Mein Profil' : lang === 'ar' ? 'ملفي' : 'Profilim',
+      revisions: lang === 'de' ? 'Revisionen' : lang === 'ar' ? 'السجل' : 'Revizyonlar',
+      access: 'Login',
+    }),
+    [lang, t],
+  );
+
+  // Dynamically built from layoutOrder (main pages + all sub-pages) so any future page or sub-page appears here automatically!
+  const permissionPagesList = useMemo(() => {
+    const homeSubLabels: Record<string, string> = {
+      board: navTabLabels.board,
+      prayers: lang === 'de' ? 'Gebetszeiten / Qibla' : lang === 'ar' ? 'مواقيت الصلاة' : 'Namaz Vakitleri / Kıble',
+      religious: lang === 'de' ? 'Religiöse Tage' : lang === 'ar' ? 'الأيام الدينية' : 'Dini Günler',
+      association: navTabLabels.association,
+      gallery: navTabLabels.gallery,
+    };
+    const committeeLabels: Record<string, string> = {
+      board: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'مجلس الإدارة' : 'Yönetim Kurulu',
+      audit: lang === 'de' ? 'Aufsichtsrat' : lang === 'ar' ? 'الرقابة' : 'Denetleme Kurulu',
+      advisory: lang === 'de' ? 'Beirat' : lang === 'ar' ? 'الاستشاري' : 'Danışma Kurulu',
+      women_board: lang === 'de' ? 'Frauen-Vorstand' : lang === 'ar' ? 'إدارة النساء' : 'Kadın Kolları Yön.',
+      youth_board: lang === 'de' ? 'Jugend-Vorstand' : lang === 'ar' ? 'إدارة الشباب' : 'Gençlik Kolları Yön.',
+    };
+    const membersSubLabels: Record<string, string> = {
+      list: lang === 'de' ? 'Mitgliederliste' : lang === 'ar' ? 'قائمة الأعضاء' : 'Üye Listesi',
+      profile: lang === 'de' ? 'Mitgliederprofil & Beiträge' : lang === 'ar' ? 'ملف العضو' : 'Üye Profili & Aidat',
+    };
+    const ledgerSubLabels: Record<string, string> = {
+      all: lang === 'de' ? 'Gesamtübersicht' : lang === 'ar' ? 'الملخص العام' : 'Genel Özet',
+      tea_house: lang === 'de' ? 'Teehaus' : lang === 'ar' ? 'المقهى' : 'Çay Ocağı',
+      contribution_bank: lang === 'de' ? 'Bankbeitrag' : lang === 'ar' ? 'اشتراك بنكي' : 'Banka Aidatı',
+      contribution_cash: lang === 'de' ? 'Barbeitrag' : lang === 'ar' ? 'اشتراك نقدي' : 'Elden Aidat',
+      donation: lang === 'de' ? 'Spenden' : lang === 'ar' ? 'التبرعات' : 'Bağış',
+      expenses: lang === 'de' ? 'Ausgaben' : lang === 'ar' ? 'المصروفات' : 'Genel Çıkışlar',
+      finanzamt: 'Finanzamt',
+      reports: navTabLabels.reports,
+      stats: lang === 'de' ? 'Statistik' : lang === 'ar' ? 'الإحصائيات' : 'İstatistik',
+    };
+
+    const getChildrenFor = (k: NavTab): Array<{ key: string; label: string }> | undefined => {
+      if (k === 'home') {
+        return layoutOrder.homeSubOrder.map((s) => ({
+          key: `home:${s}`,
+          label: homeSubLabels[s] || s,
+        }));
+      }
+      if (k === 'vorstand') {
+        return layoutOrder.committeeOrder.map((s) => ({
+          key: `vorstand:${s}`,
+          label: committeeLabels[s] || s,
+        }));
+      }
+      if (k === 'members') {
+        return layoutOrder.membersSubOrder.map((s) => ({
+          key: `members:${s}`,
+          label: membersSubLabels[s] || s,
+        }));
+      }
+      if (k === 'kasse') {
+        return layoutOrder.kasseSubOrder
+          .filter((s) => s !== 'finanzamt' && s !== 'reports')
+          .map((s) => ({
+            key: `kasse:${s}`,
+            label: ledgerSubLabels[s] || s,
+          }));
+      }
+      if (k === 'finanz') {
+        return layoutOrder.kasseSubOrder.map((s) => ({
+          key: `finanz:${s}`,
+          label: s === 'tea_house' ? 'Bar Einkomme' : ledgerSubLabels[s] || s,
+        }));
+      }
+      return undefined;
+    };
+
+    const out: Array<{
+      key: PermissionPage;
+      label: string;
+      children?: Array<{ key: string; label: string }>;
+    }> = [];
+    const seen = new Set<string>();
+    for (const k of layoutOrder.tabOrder) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({
+        key: k as PermissionPage,
+        label: navTabLabels[k] || k,
+        children: getChildrenFor(k),
+      });
+    }
+    return out;
+  }, [
+    lang,
+    layoutOrder.committeeOrder,
+    layoutOrder.homeSubOrder,
+    layoutOrder.kasseSubOrder,
+    layoutOrder.membersSubOrder,
+    layoutOrder.tabOrder,
+    navTabLabels,
+  ]);
+
   const excelTabs: ExcelTabItem[] = useMemo(() => {
     const allowedTop: NavTab[] = ['home', 'vorstand', 'women', 'youth', 'kasse', 'finanz', 'members', 'revisions', 'access'];
+    const pendingCnt = accessRequests.filter((r) => r.status === 'pending').length;
     const labelMap: Record<NavTab, ExcelTabItem> = {
-      home: { key: 'home', label: t.navHome },
-      board: { key: 'board', label: t.navBoard },
-      qibla: {
-        key: 'qibla',
-        label: lang === 'de' ? 'Qibla' : lang === 'ar' ? 'القبلة' : 'Kıble',
-      },
-      vorstand: {
-        key: 'vorstand',
-        label: lang === 'de' ? 'Vorstand' : lang === 'ar' ? 'الإدارة' : 'Yönetim',
-      },
-      women: {
-        key: 'women',
-        label: lang === 'de' ? 'Frauenabteilung' : lang === 'ar' ? 'النساء' : 'Kadın Kolları',
-      },
-      youth: {
-        key: 'youth',
-        label: lang === 'de' ? 'Jugendabteilung' : lang === 'ar' ? 'الشباب' : 'Gençlik Kolları',
-      },
-      gallery: {
-        key: 'gallery',
-        label: lang === 'de' ? 'Galerie' : lang === 'ar' ? 'المعرض' : 'Resim Galerisi',
-      },
+      home: { key: 'home', label: navTabLabels.home },
+      board: { key: 'board', label: navTabLabels.board },
+      qibla: { key: 'qibla', label: navTabLabels.qibla },
+      vorstand: { key: 'vorstand', label: navTabLabels.vorstand },
+      women: { key: 'women', label: navTabLabels.women },
+      youth: { key: 'youth', label: navTabLabels.youth },
+      gallery: { key: 'gallery', label: navTabLabels.gallery },
       members: {
         key: 'members',
-        label: t.navMembers,
+        label: navTabLabels.members,
         locked: !canViewPage('members') && !user,
       },
-      kasse: { key: 'kasse', label: t.navKasse, locked: !canViewPage('kasse') },
-      finanz: { key: 'finanz', label: 'Finanz', locked: !canViewPage('kasse') },
-      reports: { key: 'reports', label: t.navReports, locked: !canViewPage('reports') },
-      association: { key: 'association', label: t.navAssociation },
-      profile: {
-        key: 'profile',
-        label: lang === 'de' ? 'Mein Profil' : lang === 'ar' ? 'ملفي' : 'Profilim',
-      },
-      revisions: {
-        key: 'revisions',
-        label: lang === 'de' ? 'Revisionen' : lang === 'ar' ? 'السجل' : 'Revizyonlar',
-      },
+      kasse: { key: 'kasse', label: navTabLabels.kasse, locked: !canViewPage('kasse') },
+      finanz: { key: 'finanz', label: navTabLabels.finanz, locked: !canViewPage('finanz') && !canViewPage('reports') },
+      reports: { key: 'reports', label: navTabLabels.reports, locked: !canViewPage('reports') },
+      association: { key: 'association', label: navTabLabels.association },
+      profile: { key: 'profile', label: navTabLabels.profile },
+      revisions: { key: 'revisions', label: navTabLabels.revisions },
       access: {
         key: 'access',
-        label: (() => {
-          const base = lang === 'de' ? 'Rollen & Login' : lang === 'ar' ? 'الصلاحيات' : 'Roller & Onay';
-          const pendingCnt = accessRequests.filter((r) => r.status === 'pending').length;
-          return pendingCnt > 0 ? `${base} (${pendingCnt})` : base;
-        })(),
+        label: pendingCnt > 0 ? `${navTabLabels.access} (${pendingCnt})` : navTabLabels.access,
       },
     };
 
     const visibleKeys = layoutOrder.tabOrder.filter((k) => {
       if (!allowedTop.includes(k)) return false;
-      if (k === 'kasse' || k === 'finanz') return canViewPage('kasse') || canViewPage('reports');
-      if (k === 'access') return isSuperAdmin || isDesignatedApprover;
-      if (k === 'revisions') return isSuperAdmin || isDesignatedApprover;
+      if (k === 'kasse') return canViewPage('kasse');
+      if (k === 'finanz') return canViewPage('finanz') || canViewPage('reports');
+      if (k === 'access') return isSuperAdmin || isDesignatedApprover || canViewPage('access');
+      if (k === 'revisions') return isSuperAdmin || isDesignatedApprover || canViewPage('revisions');
+      if (user && !isSuperAdmin && myCustomPerm?.pages?.[k as PermissionPage] !== undefined) {
+        return Boolean(myCustomPerm.pages[k as PermissionPage]?.view);
+      }
       return true;
     });
     return visibleKeys.map((k) => labelMap[k]).filter(Boolean);
-  }, [accessRequests, canViewPage, isDesignatedApprover, isSuperAdmin, lang, layoutOrder.tabOrder, t, user]);
+  }, [accessRequests, canViewPage, isDesignatedApprover, isSuperAdmin, layoutOrder.tabOrder, myCustomPerm, navTabLabels, user]);
 
   const togglePalettePickMode = () => {
     setPalettePickMode((prev) => {
@@ -3660,8 +4245,19 @@ export default function App() {
         </div>
       ) : null;
 
-    const ownMember = user?.email
-      ? members.find((m) => (m.email || '').trim().toLowerCase() === user.email!.toLowerCase()) || null
+    const ownMember = user
+      ? members.find((m) => {
+          if (user.email && (m.email || '').trim().toLowerCase() === user.email.toLowerCase()) {
+            return true;
+          }
+          if (
+            user.displayName &&
+            m.fullName.trim().toLowerCase() === user.displayName.trim().toLowerCase()
+          ) {
+            return true;
+          }
+          return false;
+        }) || null
       : null;
 
     const handleUpdateOwnPhoto = async (memberId: string | null, dataUrl: string | null) => {
@@ -3836,8 +4432,8 @@ export default function App() {
               canEditDues={isManagerOrAbove || isTreasurerOrAbove}
               onJumpToTaxPdf={(memberId) => {
                 setTaxPreselectMemberId(memberId);
-                setKasseSubTab('reports');
-                setKasseSubTabTrigger((n) => n + 1);
+                setFinanzSubTab('reports');
+                setFinanzSubTabTrigger((n) => n + 1);
                 setActiveTab('finanz');
               }}
               canViewList={canViewPage('members')}
@@ -3867,7 +4463,11 @@ export default function App() {
         if (!authReady) {
           return <div className="py-20 text-center text-sm text-[#525B68]">{t.loadingLabel}</div>;
         }
-        if (!canViewPage('kasse') && !canViewPage('reports')) {
+        const canViewLedger =
+          ledgerScope === 'finanz'
+            ? canViewPage('finanz') || canViewPage('reports')
+            : canViewPage('kasse');
+        if (!canViewLedger) {
           return (
             <BoardLoginCard
               t={t}
@@ -3877,6 +4477,11 @@ export default function App() {
             />
           );
         }
+        const scopedTransactions = transactions.filter((tx) =>
+          belongsToLedgerScope(tx, ledgerScope),
+        );
+        const scopedTxIds = new Set(scopedTransactions.map((tx) => tx.id));
+        const scopedReceipts = receipts.filter((r) => scopedTxIds.has(r.transactionId));
         return (
           <>
             {readOnlyMemberBanner}
@@ -3890,9 +4495,9 @@ export default function App() {
               onChangeYear={setYear}
               onAddYear={handleAddYear}
               members={members}
-              yearPayments={yearPayments}
-              transactions={transactions}
-              receipts={receipts}
+              yearPayments={ledgerScope === 'finanz' ? yearPayments : {}}
+              transactions={scopedTransactions}
+              receipts={scopedReceipts}
               publicConfig={publicConfig}
               privateConfig={privateConfig}
               onAddTransaction={handleAddTransaction}
@@ -3900,13 +4505,16 @@ export default function App() {
               onSaveReceipt={handleSaveReceipt}
               subTabOrder={layoutOrder.kasseSubOrder}
               initialSubTab={
-                ledgerScope === 'kasse' &&
-                (kasseSubTab === 'reports' || kasseSubTab === 'finanzamt')
+                ledgerScope === 'finanz'
+                  ? finanzSubTab
+                  : kasseSubTab === 'reports' || kasseSubTab === 'finanzamt'
                   ? 'all'
                   : kasseSubTab
               }
-              subTabTrigger={kasseSubTabTrigger}
-              preselectedMemberId={taxPreselectMemberId}
+              subTabTrigger={
+                ledgerScope === 'finanz' ? finanzSubTabTrigger : kasseSubTabTrigger
+              }
+              preselectedMemberId={ledgerScope === 'finanz' ? taxPreselectMemberId : null}
               subTabColors={subTabColors}
               onChangeSubTabColor={handleChangeSubTabColor}
               canUndoSubTabColor={subTabColorUndoCount > 0}
@@ -3963,6 +4571,9 @@ export default function App() {
             members={members}
             admins={staffAdmins}
             customPermissions={customPermissions}
+            availablePages={permissionPagesList}
+            notificationPermission={notificationPermission}
+            onRequestNotificationPermission={handleRequestNotificationPermission}
             onSaveCustomPermission={handleSaveCustomPermission}
             onDeleteCustomPermission={handleDeleteCustomPermission}
             onApproveRequest={handleApproveRequest}
@@ -3970,6 +4581,9 @@ export default function App() {
             onDeleteRequest={handleDeleteRequest}
             onSaveStaffAdmin={handleSaveStaffAdmin}
             onDeleteStaffAdmin={handleDeleteStaffAdmin}
+            onAdminCreateUsernameUser={handleAdminCreateUsernameUser}
+            onAdminChangeUserPassword={handleAdminChangeUserPassword}
+            onAdminSendPasswordReset={handlePasswordReset}
           />
         );
     }
@@ -4026,7 +4640,9 @@ export default function App() {
         onSaveAll={handleSaveAllAndSyncGithub}
         isSaving={isSaving}
         hasUnsavedChanges={hasUnsavedChanges}
-        onRefreshAll={handleRefreshAll}
+        onRefreshAll={() => {
+          void handleRefreshAll();
+        }}
         isRefreshing={isRefreshing}
         onOpenPalette={togglePalettePickMode}
         palettePickMode={palettePickMode}
@@ -4156,6 +4772,7 @@ export default function App() {
           lang={lang}
           user={user}
           currentRole={currentRole}
+          displayRole={myCustomPerm?.displayRole || myAccessRequest?.requestedRole || currentRole}
           accessRequest={myAccessRequest}
           onGoogleSignIn={handleGoogleSignIn}
           onGoogleRedirectSignIn={handleGoogleRedirectSignIn}
@@ -4163,6 +4780,7 @@ export default function App() {
           onEmailRegister={handleEmailRegister}
           onRequestWithCredentials={handleRequestWithCredentials}
           onPasswordReset={handlePasswordReset}
+          onChangeOwnPassword={handleChangeOwnPassword}
           onResendVerification={handleResendVerification}
           onRefreshVerification={handleRefreshVerification}
           onSignOut={handleSignOut}
@@ -4180,6 +4798,78 @@ export default function App() {
         onSelectTab={setActiveTab}
         onOpenLogin={() => setLoginModalOpen(true)}
       />
+
+      {deployReport && isSuperAdmin && (
+        <DeployStatusBanner
+          lang={lang}
+          report={deployReport}
+          onRefreshCloudflare={() => {
+            if (deployReport.source.commitSha) {
+              void checkCloudflareDeployStatus(deployReport.source.commitSha, 0);
+            }
+          }}
+          onClose={() => {
+            if (deployPollTimerRef.current) {
+              window.clearTimeout(deployPollTimerRef.current);
+              deployPollTimerRef.current = null;
+            }
+            setDeployReport(null);
+          }}
+        />
+      )}
+
+      {/* Real-time Push Notification Banner for new Login anfordern requests */}
+      {incomingLoginAlert && isSuperAdmin && (
+        <div
+          role="alert"
+          className="no-print fixed top-4 right-4 z-[60] w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-[#B45309]/50 bg-[#FFFBEB] shadow-2xl p-4 space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#D97706] text-white flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#92400E]">
+                {lang === 'de' ? 'Neue Login-Anfrage!' : 'Yeni Login Talebi!'}
+              </p>
+              <p className="text-sm font-semibold text-[#14181F] truncate mt-0.5">
+                {incomingLoginAlert.displayName}
+              </p>
+              <p className="text-xs text-[#525B68] font-mono truncate" dir="ltr">
+                {incomingLoginAlert.username ? `@${incomingLoginAlert.username} · ` : ''}
+                {formatPortalRoleLabel(incomingLoginAlert.requestedRole, lang)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIncomingLoginAlert(null)}
+              aria-label="Kapat"
+              className="p-1 text-[#92400E] hover:bg-[#FEF3C7] rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('access');
+                setIncomingLoginAlert(null);
+              }}
+              className="flex-1 px-3 py-2 text-xs font-bold text-white bg-[#0B2D59] hover:bg-[#E3010B] rounded-xl cursor-pointer transition-colors"
+            >
+              {lang === 'de' ? 'Login öffnen & prüfen' : "Login'i Aç / Onayla"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncomingLoginAlert(null)}
+              className="px-3 py-2 text-xs font-semibold text-[#92400E] bg-white border border-[#B45309]/30 rounded-xl hover:bg-[#FEF3C7] cursor-pointer"
+            >
+              {lang === 'de' ? 'Später' : 'Kapat'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

@@ -58,6 +58,24 @@ export function isIncludedInFinanzamt(tx: CashTransaction): boolean {
 }
 
 /**
+ * Strictly partitions transactions between `Kasse` and `Finanz` so the two pages
+ * are 100% independent with zero shared entries:
+ * - Tagged `[KASSE]` -> ONLY `kasse`.
+ * - Tagged `[FINANZ]` -> ONLY `finanz`.
+ * - Auto-generated member dues (`auto_dues_...`) -> ONLY `finanz`.
+ * - Legacy untagged entries -> `tea_house` / `canteen_expense` to `kasse`,
+ *   everything else to `finanz`.
+ */
+export function belongsToLedgerScope(tx: CashTransaction, scope: LedgerScope): boolean {
+  if (isSyntheticDuesTx(tx)) return scope === 'finanz';
+  const txScope = getTxLedgerScope(tx);
+  if (txScope === 'kasse') return scope === 'kasse';
+  if (txScope === 'finanz') return scope === 'finanz';
+  const isTea = tx.category === 'tea_house' || tx.category === 'canteen_expense';
+  return scope === 'kasse' ? isTea : !isTea;
+}
+
+/**
  * Combines ledger CashTransactions with paid monthly member dues recorded in
  * `memberPayments` (Üye Aidat Takibi) for the target fiscal year, preventing
  * double counting if a real CashTransaction already exists for that member+month.

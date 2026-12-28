@@ -70,21 +70,26 @@ export type PermissionPage =
   | 'gallery'
   | 'members'
   | 'kasse'
+  | 'finanz'
   | 'reports'
   | 'association'
-  | 'profile';
+  | 'profile'
+  | 'revisions'
+  | 'access';
 
 export interface GranularPagePermission {
   view: boolean;
   edit: boolean;
 }
 
-export type PagePermissionMap = Partial<Record<PermissionPage, GranularPagePermission>>;
+export type PagePermissionMap = Partial<Record<string, GranularPagePermission>>;
 
 export interface CustomUserPermission {
   email: string;
   uid?: string;
+  username?: string;
   displayName?: string;
+  displayRole?: string;
   canApproveLogins: boolean;
   staffRole?: 'developer' | 'admin' | 'manager' | 'treasurer';
   pages: PagePermissionMap;

@@ -1,11 +1,13 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
@@ -13,15 +15,24 @@ import {
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updatePassword,
   updateProfile,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { isSyntheticEmail, sanitizeUsername, usernameToSyntheticEmail } from './authRoles';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+function getSecondaryAuth(): Auth {
+  const existing = getApps().find((a) => a.name === 'ditibSecondaryAuth');
+  const secApp = existing || initializeApp(firebaseConfig, 'ditibSecondaryAuth');
+  return getAuth(secApp);
+}
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -156,12 +167,77 @@ export async function registerWithEmail(
   rememberMe: boolean,
 ): Promise<User> {
   await applyPersistence(rememberMe);
-  const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const cleanEmail = email.trim().toLowerCase();
+  const result = await createUserWithEmailAndPassword(auth, cleanEmail, password);
   if (displayName.trim()) {
     await updateProfile(result.user, { displayName: displayName.trim() });
   }
-  await sendEmailVerification(result.user);
+  if (!isSyntheticEmail(cleanEmail)) {
+    await sendEmailVerification(result.user);
+  }
   return result.user;
+}
+
+export async function adminCreateUsernameAccount(
+  username: string,
+  password: string,
+  displayName: string,
+): Promise<{ uid: string; email: string; username: string }> {
+  const cleanUsername = sanitizeUsername(username);
+  if (cleanUsername.length < 3) {
+    throw new Error('Kullanıcı adı en az 3 karakter olmalıdır.');
+  }
+  if (password.length < 6) {
+    throw new Error('Parola en az 6 karakter olmalıdır.');
+  }
+  const syntheticEmail = usernameToSyntheticEmail(cleanUsername);
+  const secAuth = getSecondaryAuth();
+  try {
+    const cred = await createUserWithEmailAndPassword(secAuth, syntheticEmail, password);
+    if (displayName.trim()) {
+      await updateProfile(cred.user, { displayName: displayName.trim() });
+    }
+    const uid = cred.user.uid;
+    return { uid, email: syntheticEmail, username: cleanUsername };
+  } finally {
+    await signOut(secAuth).catch(() => {});
+  }
+}
+
+export async function adminChangeUserPassword(
+  emailOrUsername: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const targetEmail = emailOrUsername.includes('@')
+    ? emailOrUsername.trim().toLowerCase()
+    : usernameToSyntheticEmail(emailOrUsername);
+  if (!currentPassword || newPassword.length < 6) {
+    throw new Error('Mevcut parola gerekli ve yeni parola en az 6 karakter olmalıdır.');
+  }
+  const secAuth = getSecondaryAuth();
+  try {
+    const cred = await signInWithEmailAndPassword(secAuth, targetEmail, currentPassword);
+    await updatePassword(cred.user, newPassword);
+  } finally {
+    await signOut(secAuth).catch(() => {});
+  }
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const cur = auth.currentUser;
+  if (!cur || !cur.email) {
+    throw new Error('Önce giriş yapmalısınız.');
+  }
+  if (!currentPassword || newPassword.length < 6) {
+    throw new Error('Mevcut parola gerekli ve yeni parola en az 6 karakter olmalıdır.');
+  }
+  const cred = EmailAuthProvider.credential(cur.email, currentPassword);
+  await reauthenticateWithCredential(cur, cred);
+  await updatePassword(cur, newPassword);
 }
 
 export async function sendResetPasswordEmail(email: string): Promise<void> {

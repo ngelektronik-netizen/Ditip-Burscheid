@@ -16,6 +16,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isSyntheticAccount() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower().matches('^[a-z0-9_\\-]+@users\\.ditib-burscheid\\.internal$');
+    }
+
+    function isTrustedAuth() {
+      return isVerified() || isSyntheticAccount();
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -38,7 +48,7 @@ service cloud.firestore {
     }
 
     function hasAdminDoc() {
-      return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      return isTrustedAuth() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function adminRole() {
@@ -62,7 +72,7 @@ service cloud.firestore {
     }
 
     function isApprovedFor(page) {
-      return isVerified()
+      return isTrustedAuth()
         && exists(/databases/$(database)/documents/accessRequests/$(request.auth.uid))
         && get(/databases/$(database)/documents/accessRequests/$(request.auth.uid)).data.status == 'approved'
         && (page in get(/databases/$(database)/documents/accessRequests/$(request.auth.uid)).data.allowedPages);
@@ -105,9 +115,9 @@ service cloud.firestore {
         && isOptString(data, 'note', 500)
         && isOptString(data, 'requestedRole', 40)
         && data.status in ['pending', 'approved', 'rejected']
-        && data.allowedPages is list && data.allowedPages.size() <= 16
-        && data.allowedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])
-        && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 16 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'reports', 'association', 'profile'])))
+        && data.allowedPages is list && data.allowedPages.size() <= 24
+        && data.allowedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'finanz', 'reports', 'association', 'profile', 'revisions', 'access'])
+        && (!( 'requestedPages' in data ) || (data.requestedPages is list && data.requestedPages.size() <= 24 && data.requestedPages.hasOnly(['home', 'board', 'qibla', 'vorstand', 'audit', 'advisory', 'women', 'youth', 'gallery', 'members', 'kasse', 'finanz', 'reports', 'association', 'profile', 'revisions', 'access'])))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -367,13 +377,15 @@ service cloud.firestore {
 
     function isValidUserPermission(data) {
       return data.keys().hasAll(['email', 'canApproveLogins', 'pages', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'uid', 'displayName', 'canApproveLogins', 'staffRole', 'pages', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'username', 'displayName', 'displayRole', 'canApproveLogins', 'staffRole', 'pages', 'updatedAt'])
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && isOptString(data, 'uid', 128)
+        && isOptString(data, 'username', 40)
         && isOptString(data, 'displayName', 120)
+        && isOptString(data, 'displayRole', 40)
         && data.canApproveLogins is bool
         && (!( 'staffRole' in data ) || data.staffRole in ['', 'developer', 'admin', 'manager', 'treasurer', 'kassa', 'board'])
-        && data.pages is map && data.pages.size() <= 16
+        && data.pages is map && data.pages.size() <= 100
         && data.updatedAt is timestamp;
     }
 
@@ -409,7 +421,7 @@ service cloud.firestore {
 
     // Staff / Admin roles collection (SuperAdmin direct manage OR verified self-claim from email-assigned invite)
     match /admins/{uid} {
-      allow get: if isValidId(uid) && isVerified() && (request.auth.uid == uid || isSuperAdmin());
+      allow get: if isValidId(uid) && isTrustedAuth() && (request.auth.uid == uid || isSuperAdmin());
       allow list: if isSuperAdmin();
       allow create: if isValidId(uid) && isValidAdminUser(incoming())
         && incoming().uid == uid
@@ -435,15 +447,20 @@ service cloud.firestore {
     match /accessRequests/{uid} {
       allow get: if isValidId(uid) && ((isSignedIn() && request.auth.uid == uid) || isSuperAdmin());
       allow list: if isSuperAdmin();
-      allow create: if isValidId(uid) && isSignedIn()
-        && request.auth.uid == uid
-        && isValidAccessRequest(incoming())
+      allow create: if isValidId(uid) && isValidAccessRequest(incoming())
         && incoming().uid == uid
-        && incoming().email.lower() == request.auth.token.email.lower()
-        && incoming().status == 'pending'
-        && incoming().allowedPages.size() == 0
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isSignedIn()
+            && request.auth.uid == uid
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().status == 'pending'
+            && incoming().allowedPages.size() == 0
+          )
+        );
       allow update: if isValidId(uid) && isSuperAdmin() && isValidAccessRequest(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
@@ -456,12 +473,17 @@ service cloud.firestore {
     match /usernames/{usernameId} {
       allow get: if isValidId(usernameId);
       allow list: if false;
-      allow create: if isValidId(usernameId) && isSignedIn()
-        && isValidUsernameDoc(incoming())
+      allow create: if isValidId(usernameId) && isValidUsernameDoc(incoming())
         && incoming().username == usernameId
-        && incoming().uid == request.auth.uid
-        && incoming().email.lower() == request.auth.token.email.lower()
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isSignedIn()
+            && incoming().uid == request.auth.uid
+            && incoming().email.lower() == request.auth.token.email.lower()
+          )
+        );
       allow update: if false;
       allow delete: if isValidId(usernameId) && (isSuperAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
     }
@@ -670,10 +692,10 @@ service cloud.firestore {
 
     // Granular per-user View/Edit permissions & designated approvers
     match /userPermissions/{permId} {
-      allow get: if isValidId(permId) && isVerified() && (
+      allow get: if isValidId(permId) && isTrustedAuth() && (
         isSuperAdmin() || resource.data.email.lower() == request.auth.token.email.lower()
       );
-      allow list: if isVerified() && (
+      allow list: if isTrustedAuth() && (
         isSuperAdmin() || resource.data.email.lower() == request.auth.token.email.lower()
       );
       allow create, update: if isValidId(permId) && isSuperAdmin() && isValidUserPermission(incoming())

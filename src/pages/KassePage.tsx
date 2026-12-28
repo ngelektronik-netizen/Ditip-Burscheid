@@ -16,6 +16,7 @@ import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPal
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
 import {
+  belongsToLedgerScope,
   buildUnifiedYearTransactions,
   isIncludedInFinanzamt,
   isSyntheticDuesTx,
@@ -90,25 +91,33 @@ interface KassePageProps {
   ledgerScope?: LedgerScope;
 }
 
-const TEA_OPTIONS_STORAGE_KEY = 'ditib_tea_options_v1';
-const DEFAULT_TEA_OPTIONS = ['Çay Ocağı', 'Lahmacun'];
+function getTeaOptionsStorageKey(scope: LedgerScope): string {
+  return scope === 'finanz' ? 'ditib_bar_options_v1' : 'ditib_tea_options_v1';
+}
 
-function loadTeaOptions(): string[] {
+function getDefaultTeaOptions(scope: LedgerScope): string[] {
+  return scope === 'finanz'
+    ? ['Bar Einkomme', 'Getränke', 'Speisen']
+    : ['Çay Ocağı', 'Lahmacun'];
+}
+
+function loadTeaOptions(scope: LedgerScope): string[] {
+  const defaults = getDefaultTeaOptions(scope);
   try {
-    const raw = localStorage.getItem(TEA_OPTIONS_STORAGE_KEY);
+    const raw = localStorage.getItem(getTeaOptionsStorageKey(scope));
     if (raw) {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
         const cleaned = parsed
           .map((x) => String(x || '').trim())
           .filter(Boolean);
-        if (cleaned.length > 0) return Array.from(new Set([...DEFAULT_TEA_OPTIONS, ...cleaned]));
+        if (cleaned.length > 0) return Array.from(new Set([...defaults, ...cleaned]));
       }
     }
   } catch {
     // ignore storage errors
   }
-  return [...DEFAULT_TEA_OPTIONS];
+  return [...defaults];
 }
 
 const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
@@ -238,9 +247,11 @@ export function KassePage({
   const [receiptNo, setReceiptNo] = useState('');
   const [draftReceipt, setDraftReceipt] = useState<{ dataUrl: string; fileName: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [teaOptions, setTeaOptions] = useState<string[]>(() => loadTeaOptions());
+  const [teaOptions, setTeaOptions] = useState<string[]>(() => loadTeaOptions(ledgerScope));
   const [newTeaOption, setNewTeaOption] = useState('');
   const [finanzamtKlasseFilter, setFinanzamtKlasseFilter] = useState<string>('all');
+  const [pendingDeleteTx, setPendingDeleteTx] = useState<CashTransaction | null>(null);
+  const [deletingTx, setDeletingTx] = useState(false);
 
   const handleAddTeaOption = () => {
     const clean = newTeaOption.trim().slice(0, 60);
@@ -249,13 +260,24 @@ export function KassePage({
       const next = [...teaOptions, clean];
       setTeaOptions(next);
       try {
-        localStorage.setItem(TEA_OPTIONS_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(getTeaOptionsStorageKey(ledgerScope), JSON.stringify(next));
       } catch {
         // ignore storage errors
       }
     }
     setDescription(clean);
     setNewTeaOption('');
+  };
+
+  const handleConfirmDeleteTx = async () => {
+    if (!pendingDeleteTx || deletingTx) return;
+    setDeletingTx(true);
+    try {
+      await onDeleteTransaction(pendingDeleteTx);
+      setPendingDeleteTx(null);
+    } finally {
+      setDeletingTx(false);
+    }
   };
 
   const [cameraMode, setCameraMode] = useState<
@@ -265,7 +287,13 @@ export function KassePage({
     | null
   >(null);
 
-  const subLabels = SUB_TAB_LABELS[lang];
+  const subLabels = useMemo(
+    () =>
+      isFinanz
+        ? { ...SUB_TAB_LABELS[lang], tea_house: 'Bar Einkomme' }
+        : SUB_TAB_LABELS[lang],
+    [isFinanz, lang],
+  );
 
   const receiptByTxId = useMemo(() => {
     const map: Record<string, ReceiptRecord> = {};
@@ -275,9 +303,20 @@ export function KassePage({
     return map;
   }, [receipts]);
 
+  const scopedTransactions = useMemo(
+    () => transactions.filter((tx) => belongsToLedgerScope(tx, ledgerScope)),
+    [transactions, ledgerScope],
+  );
+
   const unifiedYearTxs = useMemo(
-    () => buildUnifiedYearTransactions(year, transactions, members, yearPayments),
-    [year, transactions, members, yearPayments],
+    () =>
+      buildUnifiedYearTransactions(
+        year,
+        scopedTransactions,
+        isFinanz ? members : [],
+        isFinanz ? yearPayments : {},
+      ),
+    [year, scopedTransactions, isFinanz, members, yearPayments],
   );
 
   const periodTxs = useMemo(() => {
@@ -357,7 +396,7 @@ export function KassePage({
     setAmount('');
     setPaymentMethod(cat === 'contribution_bank' ? 'bank' : 'cash');
     setAccountCode(getDefaultAccountCode(cat));
-    setDescription(isTeaHouseCategory(cat) ? (teaOptions[0] || 'Çay Ocağı') : '');
+    setDescription(isTeaHouseCategory(cat) ? (teaOptions[0] || (isFinanz ? 'Bar Einkomme' : 'Çay Ocağı')) : '');
     setPersonName('');
     setMemberId('');
     setNotes('');
@@ -379,7 +418,7 @@ export function KassePage({
       setMemberId('');
       setPersonName('');
       if (!description.trim() || !teaOptions.includes(description)) {
-        setDescription(teaOptions[0] || 'Çay Ocağı');
+        setDescription(teaOptions[0] || (isFinanz ? 'Bar Einkomme' : 'Çay Ocağı'));
       }
     }
   };
@@ -413,7 +452,7 @@ export function KassePage({
       month: txMonth,
       amount: Math.round(amt * 100) / 100,
       paymentMethod,
-      description: description.trim() || (isTea ? teaOptions[0] || 'Çay Ocağı' : ''),
+      description: description.trim() || (isTea ? teaOptions[0] || (isFinanz ? 'Bar Einkomme' : 'Çay Ocağı') : ''),
       personName: isTea ? '' : personName.trim(),
       memberId: isTea ? undefined : memberId || undefined,
       notes: tagNotesWithLedger(notes.trim(), ledgerScope),
@@ -580,7 +619,9 @@ export function KassePage({
                   <td className="py-2.5 px-3">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#14181F]">
                       <span>
-                        {t.txCategories[tx.category]}
+                        {isFinanz && isTeaHouseCategory(tx.category)
+                          ? 'Bar Einkomme'
+                          : t.txCategories[tx.category]}
                         {tx.personName ? ` · ${tx.personName}` : ''}
                       </span>
                       {isAutoDues && (
@@ -613,10 +654,9 @@ export function KassePage({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm(t.confirmDelete)) onDeleteTransaction(tx);
-                        }}
+                        onClick={() => setPendingDeleteTx(tx)}
                         title={t.deleteBtn}
+                        aria-label={t.deleteBtn}
                         className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -662,7 +702,9 @@ export function KassePage({
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="text-xs font-semibold text-[#14181F]">
-                      {t.txCategories[tx.category]}
+                      {isFinanz && isTeaHouseCategory(tx.category)
+                        ? 'Bar Einkomme'
+                        : t.txCategories[tx.category]}
                       {tx.receiptNo ? ` · #${tx.receiptNo}` : ''}
                     </div>
                     <div className="text-xs text-[#525B68]">
@@ -701,10 +743,9 @@ export function KassePage({
                       )}
                       <button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm(t.confirmDelete)) onDeleteTransaction(tx);
-                        }}
+                        onClick={() => setPendingDeleteTx(tx)}
                         title={t.deleteBtn}
+                        aria-label={t.deleteBtn}
                         className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -884,9 +925,11 @@ export function KassePage({
     await generateKasseCustomPdf(year, unifiedYearTxs, mode, publicConfig, privateConfig);
   };
 
-  const activeSubColor = subTabColors[`kasse:${subTab}`];
+  const getSubColor = (key: KasseSubTab) =>
+    subTabColors[`${ledgerScope}:${key}`] ?? (isFinanz ? subTabColors[`kasse:${key}`] : undefined);
+  const activeSubColor = getSubColor(subTab);
   const cardStyleFor = (key: KasseSubTab) => {
-    const bg = subTabColors[`kasse:${key}`];
+    const bg = getSubColor(key);
     if (!bg) return undefined;
     return { backgroundColor: bg, color: getSubTabTextColor(bg), borderColor: 'rgba(0,0,0,0.14)' };
   };
@@ -1029,7 +1072,7 @@ export function KassePage({
         <div className="flex items-end gap-1.5 overflow-x-auto no-scrollbar max-w-full">
           {SUB_TABS.map((key) => {
             const active = subTab === key;
-            const bg = subTabColors[`kasse:${key}`];
+            const bg = getSubColor(key);
             const txt = getSubTabTextColor(bg);
             return (
               <button
@@ -1077,7 +1120,11 @@ export function KassePage({
               <div className="absolute end-0 mt-1.5 w-52 bg-white border border-[#E2E5E9] rounded-xl shadow-lg py-1.5 z-40">
                 {(
                   [
-                    { mode: 'tea_house', tr: 'Çay Ocağı (Giriş / Çıkış)', de: 'Teehaus-Liste' },
+                    {
+                      mode: 'tea_house',
+                      tr: isFinanz ? 'Bar Einkomme (Giriş / Çıkış)' : 'Çay Ocağı (Giriş / Çıkış)',
+                      de: isFinanz ? 'Bar Einkomme Liste' : 'Teehaus-Liste',
+                    },
                     { mode: 'donations', tr: 'Tüm Bağışlar Listesi', de: 'Spendenliste (Alle)' },
                     { mode: 'balance', tr: 'Genel Bilanço', de: 'Gesamtbilanz' },
                   ] as const
@@ -1101,7 +1148,7 @@ export function KassePage({
               lang={lang}
               label={subLabels[subTab]}
               value={activeSubColor}
-              onChange={(hex) => onChangeSubTabColor(`kasse:${subTab}`, hex)}
+              onChange={(hex) => onChangeSubTabColor(`${ledgerScope}:${subTab}`, hex)}
               canUndo={canUndoSubTabColor}
               onUndo={onUndoSubTabColor}
             />
@@ -1138,7 +1185,7 @@ export function KassePage({
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
         >
           <p className="text-xs opacity-75 truncate">{subLabels.contribution_bank}</p>
-          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${subTabColors['kasse:contribution_bank'] ? '' : 'text-[#15803D]'}`}>
+          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${getSubColor('contribution_bank') ? '' : 'text-[#15803D]'}`}>
             +{formatCurrency(summary.beitragBank, lang)}
           </p>
         </button>
@@ -1152,7 +1199,7 @@ export function KassePage({
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
         >
           <p className="text-xs opacity-75 truncate">{subLabels.contribution_cash}</p>
-          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${subTabColors['kasse:contribution_cash'] ? '' : 'text-[#15803D]'}`}>
+          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${getSubColor('contribution_cash') ? '' : 'text-[#15803D]'}`}>
             +{formatCurrency(summary.beitragBar, lang)}
           </p>
         </button>
@@ -1166,7 +1213,7 @@ export function KassePage({
           className="min-w-0 text-start bg-white border border-[#E2E5E9] rounded-2xl p-3 sm:p-4 hover:border-[#15803D]/50 cursor-pointer"
         >
           <p className="text-xs opacity-75 truncate">{subLabels.donation}</p>
-          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${subTabColors['kasse:donation'] ? '' : 'text-[#15803D]'}`}>
+          <p className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${getSubColor('donation') ? '' : 'text-[#15803D]'}`}>
             +{formatCurrency(summary.spendeTotal, lang)}
           </p>
         </button>
@@ -1182,7 +1229,7 @@ export function KassePage({
           <p className="text-xs opacity-75 truncate">{t.netBalanceLabel}</p>
           <p
             className={`font-mono text-base sm:text-xl font-semibold mt-1 tabular-nums truncate ${
-              subTabColors['kasse:all'] ? '' : summary.net >= 0 ? 'text-[#14181F]' : 'text-[#B91C1C]'
+              getSubColor('all') ? '' : summary.net >= 0 ? 'text-[#14181F]' : 'text-[#B91C1C]'
             }`}
           >
             {formatCurrency(summary.net, lang)}
@@ -1200,7 +1247,7 @@ export function KassePage({
           {/* Tea House Income */}
           <section
             data-color-id="tea_income_card"
-            data-color-label="Çay Ocağı · Giriş Bölümü"
+            data-color-label={`${subLabels.tea_house} · Giriş Bölümü`}
             className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
@@ -1213,7 +1260,7 @@ export function KassePage({
               <button
                 type="button"
                 data-color-id="tea_income_btn"
-                data-color-label="Çay Ocağı · Giriş Butonu"
+                data-color-label={`${subLabels.tea_house} · Giriş Butonu`}
                 onClick={() => openAddModal('income', 'tea_house')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl cursor-pointer"
               >
@@ -1227,7 +1274,7 @@ export function KassePage({
           {/* Tea House Expense + Camera */}
           <section
             data-color-id="tea_expense_card"
-            data-color-label="Çay Ocağı · Çıkış Bölümü"
+            data-color-label={`${subLabels.tea_house} · Çıkış Bölümü`}
             className="min-w-0 w-full bg-white border border-[#E2E5E9] rounded-2xl overflow-hidden"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[#E2E5E9]">
@@ -1241,7 +1288,7 @@ export function KassePage({
                 <button
                   type="button"
                   data-color-id="tea_camera_btn"
-                  data-color-label="Çay Ocağı · Fiş Kamera Butonu"
+                  data-color-label={`${subLabels.tea_house} · Fiş Kamera Butonu`}
                   onClick={() => handleQuickCameraClick('canteen_expense')}
                   title={t.receiptCameraBtn}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B] rounded-xl cursor-pointer"
@@ -1252,7 +1299,7 @@ export function KassePage({
                 <button
                   type="button"
                   data-color-id="tea_expense_btn"
-                  data-color-label="Çay Ocağı · Çıkış Butonu"
+                  data-color-label={`${subLabels.tea_house} · Çıkış Butonu`}
                   onClick={() => openAddModal('expense', 'canteen_expense')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer"
                 >
@@ -1861,7 +1908,7 @@ export function KassePage({
                   >
                     {(modalType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => (
                       <option key={c} value={c}>
-                        {t.txCategories[c]}
+                        {isFinanz && isTeaHouseCategory(c) ? 'Bar Einkomme' : t.txCategories[c]}
                       </option>
                     ))}
                   </select>
@@ -1927,7 +1974,11 @@ export function KassePage({
               {isTeaHouseCategory(category) ? (
                 <div className="rounded-xl border border-[#E2E5E9] bg-[#F8F9FA] p-3.5 space-y-3">
                   <label className="block text-xs font-semibold text-[#14181F]">
-                    {lang === 'de' ? 'Teehaus-Artikel / Option wählen' : 'Çay Ocağı Seçeneği'}
+                    {isFinanz
+                      ? 'Bar Einkomme Seçeneği / Option'
+                      : lang === 'de'
+                      ? 'Teehaus-Artikel / Option wählen'
+                      : 'Çay Ocağı Seçeneği'}
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {teaOptions.map((opt) => {
@@ -2208,6 +2259,74 @@ export function KassePage({
             }
           }}
         />
+      )}
+      {/* In-app Delete Confirmation Modal (replaces blocked browser window.confirm) */}
+      {pendingDeleteTx && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => !deletingTx && setPendingDeleteTx(null)}
+        >
+          <div
+            className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-sm shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[#E2E5E9] flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#14181F]">
+                {lang === 'de' ? 'Buchung löschen?' : 'Kaydı Sil?'}
+              </h3>
+              <button
+                type="button"
+                disabled={deletingTx}
+                onClick={() => setPendingDeleteTx(null)}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[#525B68] hover:bg-[#F1F3F6] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="px-5 py-4 space-y-2 text-xs text-[#374151]">
+              <p>{t.confirmDelete}</p>
+              <div className="rounded-xl bg-[#F8F9FA] border border-[#E2E5E9] px-3 py-2.5 space-y-0.5">
+                <p className="font-semibold text-[#14181F]">
+                  {isFinanz && isTeaHouseCategory(pendingDeleteTx.category)
+                    ? 'Bar Einkomme'
+                    : t.txCategories[pendingDeleteTx.category]}
+                  {pendingDeleteTx.description ? ` · ${pendingDeleteTx.description}` : ''}
+                </p>
+                <p className="text-[#525B68] font-mono tabular-nums">
+                  {formatDateDisplay(pendingDeleteTx.date, lang)} ·{' '}
+                  <span
+                    className={
+                      pendingDeleteTx.type === 'income'
+                        ? 'text-[#15803D] font-semibold'
+                        : 'text-[#B91C1C] font-semibold'
+                    }
+                  >
+                    {pendingDeleteTx.type === 'income' ? '+' : '-'}
+                    {formatCurrency(pendingDeleteTx.amount, lang)}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-[#F8F9FA] border-t border-[#E2E5E9] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingTx}
+                onClick={() => setPendingDeleteTx(null)}
+                className="px-4 py-2 text-xs font-semibold text-[#374151] bg-white border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                {t.cancelBtn}
+              </button>
+              <button
+                type="button"
+                disabled={deletingTx}
+                onClick={handleConfirmDeleteTx}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                {deletingTx ? t.savingBtn : t.deleteBtn}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
