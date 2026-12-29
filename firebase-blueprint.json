@@ -423,10 +423,14 @@
     },
     "MemorialEntry": {
       "title": "MemorialEntry",
-      "description": "Ahde Vefa memorial entry with portrait photo, full name, and year of passing.",
+      "description": "Ahde Vefa memorial entry with portrait photo, separate first/last name, birth/death dates, and custom ordering.",
       "type": "object",
       "properties": {
+        "firstName": { "type": "string", "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "birthDate": { "type": "string", "maxLength": 40 },
+        "deathDate": { "type": "string", "maxLength": 40 },
         "deathYear": { "type": "string", "maxLength": 40 },
         "note": { "type": "string", "maxLength": 300 },
         "photoDataUrl": { "type": "string", "maxLength": 350000 },

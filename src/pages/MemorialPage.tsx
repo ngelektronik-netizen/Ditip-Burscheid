@@ -1,21 +1,36 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
   Check,
   Flower2,
+  GripVertical,
   ImagePlus,
+  ListFilter,
   Pencil,
   Plus,
   Trash2,
   UserRound,
   X,
 } from 'lucide-react';
-import { compressImageFileToDataUrl } from '../lib/format';
+import { compressImageFileToDataUrl, splitFullName } from '../lib/format';
 import type { Language, MemorialEntry, MemorialSettings } from '../types';
 
 export const DEFAULT_MEMORIAL_SETTINGS: MemorialSettings = {
   title: 'Allah Rahmet Eylesin',
   subtitle: 'Aramızdan ayrılan kıymetli büyüklerimizi ve kardeşlerimizi rahmet, minnet ve dua ile anıyoruz.',
 };
+
+type MemorialSortMode =
+  | 'custom'
+  | 'firstName_asc'
+  | 'firstName_desc'
+  | 'lastName_asc'
+  | 'deathDate_desc'
+  | 'deathDate_asc'
+  | 'birthDate_asc'
+  | 'birthDate_desc';
 
 interface MemorialPageProps {
   lang: Language;
@@ -25,6 +40,60 @@ interface MemorialPageProps {
   onSaveSettings: (next: MemorialSettings) => Promise<void> | void;
   onSaveEntry: (entry: MemorialEntry) => Promise<void> | void;
   onDeleteEntry: (id: string) => Promise<void> | void;
+  onReorderEntries?: (next: MemorialEntry[]) => Promise<void> | void;
+}
+
+function getEntryNames(entry: MemorialEntry): { firstName: string; lastName: string; fullName: string } {
+  if (entry.firstName || entry.lastName) {
+    const fn = (entry.firstName || '').trim();
+    const ln = (entry.lastName || '').trim();
+    return {
+      firstName: fn,
+      lastName: ln,
+      fullName: `${fn} ${ln}`.trim() || entry.fullName || '',
+    };
+  }
+  const split = splitFullName(entry.fullName || '');
+  return {
+    firstName: split.firstName,
+    lastName: split.lastName,
+    fullName: (entry.fullName || '').trim(),
+  };
+}
+
+function parseSortableDate(raw?: string): number | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  // YYYY-MM-DD
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (iso) {
+    return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3]);
+  }
+  // DD.MM.YYYY or DD/MM/YYYY
+  const dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(s);
+  if (dmy) {
+    return Number(dmy[3]) * 10000 + Number(dmy[2]) * 100 + Number(dmy[1]);
+  }
+  // Single year or range containing a 4-digit year (take last year for ranges like 1948 - 2024)
+  const years = s.match(/\b(1[5-9]\d{2}|20\d{2})\b/g);
+  if (years && years.length > 0) {
+    return Number(years[years.length - 1]) * 10000;
+  }
+  return null;
+}
+
+function formatDateLabel(raw?: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (iso) return `${iso[3]}.${iso[2]}.${iso[1]}`;
+  return s;
+}
+
+function isoToDisplay(isoVal: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoVal);
+  if (!m) return isoVal;
+  return `${m[3]}.${m[2]}.${m[1]}`;
 }
 
 export function MemorialPage({
@@ -35,6 +104,7 @@ export function MemorialPage({
   onSaveSettings,
   onSaveEntry,
   onDeleteEntry,
+  onReorderEntries,
 }: MemorialPageProps) {
   const [editingHeader, setEditingHeader] = useState(false);
   const [draftTitle, setDraftTitle] = useState(settings.title || DEFAULT_MEMORIAL_SETTINGS.title);
@@ -43,16 +113,107 @@ export function MemorialPage({
   );
   const [savingHeader, setSavingHeader] = useState(false);
 
+  const [sortMode, setSortMode] = useState<MemorialSortMode>('custom');
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<MemorialEntry | null>(null);
-  const [fullName, setFullName] = useState('');
-  const [deathYear, setDeathYear] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [birthDate, setBirthDate] = useState('');
+  const [deathDate, setDeathDate] = useState('');
   const [note, setNote] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [savingEntry, setSavingEntry] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const fileRef = useRef<HTMLInputElement>(null);
+  const birthPickerRef = useRef<HTMLInputElement>(null);
+  const deathPickerRef = useRef<HTMLInputElement>(null);
+
+  const baseOrderedEntries = useMemo(
+    () => [...entries].sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0)),
+    [entries],
+  );
+
+  const displayEntries = useMemo(() => {
+    const list = [...baseOrderedEntries];
+    if (sortMode === 'custom') return list;
+
+    const collator = new Intl.Collator(lang === 'de' ? 'de' : 'tr', { sensitivity: 'base' });
+    list.sort((a, b) => {
+      const na = getEntryNames(a);
+      const nb = getEntryNames(b);
+      if (sortMode === 'firstName_asc') {
+        return collator.compare(na.firstName || na.fullName, nb.firstName || nb.fullName);
+      }
+      if (sortMode === 'firstName_desc') {
+        return collator.compare(nb.firstName || nb.fullName, na.firstName || na.fullName);
+      }
+      if (sortMode === 'lastName_asc') {
+        const cmp = collator.compare(na.lastName || na.fullName, nb.lastName || nb.fullName);
+        return cmp !== 0 ? cmp : collator.compare(na.firstName, nb.firstName);
+      }
+      if (sortMode === 'deathDate_desc' || sortMode === 'deathDate_asc') {
+        const da = parseSortableDate(a.deathDate || a.deathYear);
+        const db = parseSortableDate(b.deathDate || b.deathYear);
+        if (da === null && db === null) return 0;
+        if (da === null) return 1;
+        if (db === null) return -1;
+        return sortMode === 'deathDate_desc' ? db - da : da - db;
+      }
+      if (sortMode === 'birthDate_asc' || sortMode === 'birthDate_desc') {
+        const ba = parseSortableDate(a.birthDate);
+        const bb = parseSortableDate(b.birthDate);
+        if (ba === null && bb === null) return 0;
+        if (ba === null) return 1;
+        if (bb === null) return -1;
+        return sortMode === 'birthDate_asc' ? ba - bb : bb - ba;
+      }
+      return 0;
+    });
+    return list;
+  }, [baseOrderedEntries, lang, sortMode]);
+
+  const canReorderNow = canEdit && sortMode === 'custom' && entries.length > 1 && Boolean(onReorderEntries);
+
+  const commitReorder = (nextList: MemorialEntry[]) => {
+    if (!onReorderEntries) return;
+    const reindexed = nextList.map((item, idx) => ({ ...item, sortIndex: idx }));
+    void onReorderEntries(reindexed);
+  };
+
+  const handleMove = (index: number, delta: -1 | 1) => {
+    const targetIndex = index + delta;
+    if (targetIndex < 0 || targetIndex >= baseOrderedEntries.length) return;
+    const next = [...baseOrderedEntries];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIndex, 0, moved);
+    commitReorder(next);
+  };
+
+  const handleDropOn = (targetId: string) => {
+    if (!draggedId || draggedId === targetId || !canReorderNow) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+    const fromIdx = baseOrderedEntries.findIndex((e) => e.id === draggedId);
+    const toIdx = baseOrderedEntries.findIndex((e) => e.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+    const next = [...baseOrderedEntries];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setDraggedId(null);
+    setDragOverId(null);
+    commitReorder(next);
+  };
 
   const openHeaderEdit = () => {
     setDraftTitle(settings.title || DEFAULT_MEMORIAL_SETTINGS.title);
@@ -78,8 +239,10 @@ export function MemorialPage({
 
   const openAddModal = () => {
     setEditingEntry(null);
-    setFullName('');
-    setDeathYear('');
+    setFirstName('');
+    setLastName('');
+    setBirthDate('');
+    setDeathDate('');
     setNote('');
     setPhotoDataUrl('');
     setPhotoError(null);
@@ -87,9 +250,12 @@ export function MemorialPage({
   };
 
   const openEditModal = (entry: MemorialEntry) => {
+    const names = getEntryNames(entry);
     setEditingEntry(entry);
-    setFullName(entry.fullName);
-    setDeathYear(entry.deathYear);
+    setFirstName(names.firstName);
+    setLastName(names.lastName);
+    setBirthDate(entry.birthDate || '');
+    setDeathDate(entry.deathDate || entry.deathYear || '');
     setNote(entry.note || '');
     setPhotoDataUrl(entry.photoDataUrl || '');
     setPhotoError(null);
@@ -117,14 +283,26 @@ export function MemorialPage({
 
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = fullName.trim().slice(0, 140);
-    if (!cleanName) return;
+    const cleanFirst = firstName.trim().slice(0, 80);
+    const cleanLast = lastName.trim().slice(0, 80);
+    const cleanFull = `${cleanFirst} ${cleanLast}`.trim().slice(0, 140);
+    if (!cleanFull) return;
+
+    const cleanBirth = birthDate.trim().slice(0, 40);
+    const cleanDeath = deathDate.trim().slice(0, 40);
+    const yearMatch = cleanDeath.match(/\b(1[5-9]\d{2}|20\d{2})\b/);
+    const derivedDeathYear = (yearMatch ? yearMatch[1] : cleanDeath).slice(0, 40);
+
     setSavingEntry(true);
     try {
       const next: MemorialEntry = {
         id: editingEntry?.id || `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        fullName: cleanName,
-        deathYear: deathYear.trim().slice(0, 40),
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        fullName: cleanFull,
+        birthDate: cleanBirth,
+        deathDate: cleanDeath,
+        deathYear: derivedDeathYear,
         note: note.trim().slice(0, 300),
         photoDataUrl: photoDataUrl || '',
         sortIndex: editingEntry?.sortIndex ?? entries.length,
@@ -244,6 +422,69 @@ export function MemorialPage({
         )}
       </section>
 
+      {/* Filter / Sort Toolbar */}
+      {entries.length > 0 && (
+        <div
+          data-color-id="memorial-toolbar"
+          data-color-label="Ahde Vefa Filtre Alanı"
+          className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#E2E5E9] rounded-2xl px-4 py-3"
+        >
+          <div className="flex items-center gap-2 text-xs text-[#525B68]">
+            <ListFilter className="w-4 h-4 text-[#E3010B] shrink-0" />
+            <span className="font-semibold text-[#14181F]">
+              {entries.length}{' '}
+              {lang === 'de' ? 'Einträge' : lang === 'ar' ? 'سجل' : 'kayıt'}
+            </span>
+            {canReorderNow && (
+              <span className="hidden sm:inline text-[#6B7280]">
+                ·{' '}
+                {lang === 'de'
+                  ? 'Zum Sortieren ziehen oder Pfeile nutzen'
+                  : lang === 'ar'
+                  ? 'يمكنك السحب أو استخدام الأسهم للترتيب'
+                  : 'Sırayı değiştirmek için sürükleyin veya okları kullanın'}
+              </span>
+            )}
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-medium text-[#525B68]">
+            <span className="whitespace-nowrap">
+              {lang === 'de' ? 'Sortierung / Filter:' : lang === 'ar' ? 'الترتيب:' : 'Sırala / Filtrele:'}
+            </span>
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as MemorialSortMode)}
+              className="px-3 py-1.5 text-xs font-semibold text-[#14181F] bg-[#F8F9FA] border border-[#E2E5E9] rounded-xl cursor-pointer focus:outline-none focus:border-[#E3010B]"
+            >
+              <option value="custom">
+                {lang === 'de' ? 'Eigene Reihenfolge' : lang === 'ar' ? 'ترتيب مخصص' : 'Özel Sıra'}
+              </option>
+              <option value="firstName_asc">
+                {lang === 'de' ? 'Vorname (A → Z)' : lang === 'ar' ? 'الاسم (أ ← ي)' : 'İsme Göre (A → Z)'}
+              </option>
+              <option value="firstName_desc">
+                {lang === 'de' ? 'Vorname (Z → A)' : lang === 'ar' ? 'الاسم (ي ← أ)' : 'İsme Göre (Z → A)'}
+              </option>
+              <option value="lastName_asc">
+                {lang === 'de' ? 'Nachname (A → Z)' : lang === 'ar' ? 'الكنية (أ ← ي)' : 'Soyadına Göre (A → Z)'}
+              </option>
+              <option value="deathDate_desc">
+                {lang === 'de' ? 'Sterbedatum (Neu → Alt)' : lang === 'ar' ? 'تاريخ الوفاة (الأحدث)' : 'Vefat Tarihi (Yeni → Eski)'}
+              </option>
+              <option value="deathDate_asc">
+                {lang === 'de' ? 'Sterbedatum (Alt → Neu)' : lang === 'ar' ? 'تاريخ الوفاة (الأقدم)' : 'Vefat Tarihi (Eski → Yeni)'}
+              </option>
+              <option value="birthDate_asc">
+                {lang === 'de' ? 'Geburtsdatum (Alt → Neu)' : lang === 'ar' ? 'تاريخ الميلاد (الأقدم)' : 'Doğum Tarihi (Eski → Yeni)'}
+              </option>
+              <option value="birthDate_desc">
+                {lang === 'de' ? 'Geburtsdatum (Neu → Alt)' : lang === 'ar' ? 'تاريخ الميلاد (الأحدث)' : 'Doğum Tarihi (Yeni → Eski)'}
+              </option>
+            </select>
+          </label>
+        </div>
+      )}
+
       {/* Cards Grid */}
       {entries.length === 0 ? (
         <section
@@ -272,90 +513,176 @@ export function MemorialPage({
         </section>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {entries.map((entry) => (
-            <div
-              key={entry.id}
-              data-color-id={`memorial-card-${entry.id}`}
-              data-color-label={`Ahde Vefa: ${entry.fullName}`}
-              className="bg-white border border-[#E2E5E9] rounded-2xl p-5 flex flex-col items-center text-center gap-3.5 relative group"
-            >
-              {/* Slightly larger portrait frame than Profilim's w-28 h-28 */}
+          {displayEntries.map((entry, idx) => {
+            const names = getEntryNames(entry);
+            const birthFmt = formatDateLabel(entry.birthDate);
+            const deathFmt = formatDateLabel(entry.deathDate || entry.deathYear);
+            const isDragging = draggedId === entry.id;
+            const isDragOver = dragOverId === entry.id && draggedId !== entry.id;
+
+            return (
               <div
-                data-color-id={`memorial-photo-${entry.id}`}
-                data-color-label={`Fotoğraf: ${entry.fullName}`}
-                className="w-40 h-48 rounded-2xl overflow-hidden border border-[#E2E5E9] bg-[#F8F9FA] flex items-center justify-center shrink-0"
+                key={entry.id}
+                draggable={canReorderNow}
+                onDragStart={() => {
+                  if (canReorderNow) setDraggedId(entry.id);
+                }}
+                onDragOver={(e) => {
+                  if (!canReorderNow) return;
+                  e.preventDefault();
+                  setDragOverId(entry.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverId === entry.id) setDragOverId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleDropOn(entry.id);
+                }}
+                onDragEnd={() => {
+                  setDraggedId(null);
+                  setDragOverId(null);
+                }}
+                data-color-id={`memorial-card-${entry.id}`}
+                data-color-label={`Ahde Vefa: ${names.fullName}`}
+                className={`bg-white border rounded-2xl p-5 flex flex-col items-center text-center gap-3.5 relative group transition-all ${
+                  isDragging ? 'opacity-45 scale-[0.98]' : ''
+                } ${
+                  isDragOver
+                    ? 'border-[#E3010B] ring-2 ring-[#E3010B]/30'
+                    : 'border-[#E2E5E9]'
+                }`}
               >
-                {entry.photoDataUrl ? (
-                  <img
-                    src={entry.photoDataUrl}
-                    alt={entry.fullName}
-                    className="w-full h-full object-cover object-top"
-                  />
-                ) : (
-                  <UserRound className="w-12 h-12 text-[#9AA2AE]" />
-                )}
-              </div>
-
-              <div className="space-y-1 min-w-0 w-full">
-                <h2 className="text-base font-bold text-[#14181F] break-words">
-                  {entry.fullName}
-                </h2>
-                {entry.deathYear && (
-                  <p className="text-sm font-mono font-semibold text-[#525B68] tabular-nums" dir="ltr">
-                    {entry.deathYear}
-                  </p>
-                )}
-                {entry.note && (
-                  <p className="text-xs text-[#6B7280] leading-relaxed pt-0.5 break-words">
-                    {entry.note}
-                  </p>
-                )}
-              </div>
-
-              {canEdit && (
-                <div className="flex items-center justify-center gap-1.5 pt-2 mt-auto w-full border-t border-[#E2E5E9]/70">
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(entry)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+                {canReorderNow && (
+                  <div
+                    className="absolute top-3 start-3 p-1 rounded-lg text-[#9AA2AE] hover:text-[#14181F] hover:bg-[#F1F3F6] cursor-grab active:cursor-grabbing"
+                    title={lang === 'de' ? 'Ziehen zum Sortieren' : 'Sıralamak için sürükle'}
                   >
-                    <Pencil className="w-3.5 h-3.5" />
-                    {lang === 'de' ? 'Bearbeiten' : lang === 'ar' ? 'تعديل' : 'Düzenle'}
-                  </button>
-                  {confirmDeleteId === entry.id ? (
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmDeleteId(null);
-                          void onDeleteEntry(entry.id);
-                        }}
-                        className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[#E3010B] text-white cursor-pointer"
-                      >
-                        {lang === 'de' ? 'Ja' : lang === 'ar' ? 'نعم' : 'Sil'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="px-2 py-1.5 text-xs font-medium rounded-lg border border-[#E2E5E9] text-[#525B68] cursor-pointer"
-                      >
-                        {lang === 'de' ? 'Nein' : lang === 'ar' ? 'لا' : 'Vazgeç'}
-                      </button>
-                    </div>
+                    <GripVertical className="w-4 h-4" />
+                  </div>
+                )}
+
+                {/* Slightly larger portrait frame than Profilim's w-28 h-28 */}
+                <div
+                  data-color-id={`memorial-photo-${entry.id}`}
+                  data-color-label={`Fotoğraf: ${names.fullName}`}
+                  className="w-40 h-48 rounded-2xl overflow-hidden border border-[#E2E5E9] bg-[#F8F9FA] flex items-center justify-center shrink-0"
+                >
+                  {entry.photoDataUrl ? (
+                    <img
+                      src={entry.photoDataUrl}
+                      alt={names.fullName}
+                      className="w-full h-full object-cover object-top"
+                    />
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(entry.id)}
-                      className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
-                      title={lang === 'de' ? 'Löschen' : lang === 'ar' ? 'حذف' : 'Sil'}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <UserRound className="w-12 h-12 text-[#9AA2AE]" />
                   )}
                 </div>
-              )}
-            </div>
-          ))}
+
+                <div className="space-y-1 min-w-0 w-full">
+                  <h2 className="text-base font-bold text-[#14181F] break-words">
+                    {names.fullName}
+                  </h2>
+
+                  {(birthFmt || deathFmt) && (
+                    <div className="space-y-0.5 text-xs font-mono text-[#525B68] tabular-nums" dir="ltr">
+                      {birthFmt && deathFmt ? (
+                        <p className="font-semibold">
+                          {birthFmt} – {deathFmt}
+                        </p>
+                      ) : birthFmt ? (
+                        <p>
+                          <span className="font-sans font-normal text-[#868E9C]">
+                            {lang === 'de' ? 'Geb.: ' : lang === 'ar' ? 'الميلاد: ' : 'Doğum: '}
+                          </span>
+                          <span className="font-semibold">{birthFmt}</span>
+                        </p>
+                      ) : (
+                        <p>
+                          <span className="font-sans font-normal text-[#868E9C]">
+                            {lang === 'de' ? 'Gest.: ' : lang === 'ar' ? 'الوفاة: ' : 'Vefat: '}
+                          </span>
+                          <span className="font-semibold">{deathFmt}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {entry.note && (
+                    <p className="text-xs text-[#6B7280] leading-relaxed pt-0.5 break-words">
+                      {entry.note}
+                    </p>
+                  )}
+                </div>
+
+                {canEdit && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2 mt-auto w-full border-t border-[#E2E5E9]/70">
+                    {canReorderNow && (
+                      <div className="inline-flex items-center gap-0.5 me-auto">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMove(idx, -1)}
+                          title={lang === 'de' ? 'Nach vorne' : 'Öne al'}
+                          className="p-1.5 rounded-lg border border-[#E2E5E9] text-[#525B68] hover:bg-[#F1F3F6] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === baseOrderedEntries.length - 1}
+                          onClick={() => handleMove(idx, 1)}
+                          title={lang === 'de' ? 'Nach hinten' : 'Arkaya al'}
+                          className="p-1.5 rounded-lg border border-[#E2E5E9] text-[#525B68] hover:bg-[#F1F3F6] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(entry)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E2E5E9] text-[#14181F] hover:bg-[#F1F3F6] cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      {lang === 'de' ? 'Bearbeiten' : lang === 'ar' ? 'تعديل' : 'Düzenle'}
+                    </button>
+                    {confirmDeleteId === entry.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            void onDeleteEntry(entry.id);
+                          }}
+                          className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[#E3010B] text-white cursor-pointer"
+                        >
+                          {lang === 'de' ? 'Ja' : lang === 'ar' ? 'نعم' : 'Sil'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1.5 text-xs font-medium rounded-lg border border-[#E2E5E9] text-[#525B68] cursor-pointer"
+                        >
+                          {lang === 'de' ? 'Nein' : lang === 'ar' ? 'لا' : 'Vazgeç'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(entry.id)}
+                        className="p-1.5 rounded-lg text-[#E3010B] hover:bg-[#FEF2F2] cursor-pointer"
+                        title={lang === 'de' ? 'Löschen' : lang === 'ar' ? 'حذف' : 'Sil'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -400,7 +727,7 @@ export function MemorialPage({
                   {photoDataUrl ? (
                     <img
                       src={photoDataUrl}
-                      alt={fullName || 'Foto'}
+                      alt={`${firstName} ${lastName}`.trim() || 'Foto'}
                       className="w-full h-full object-cover object-top"
                     />
                   ) : (
@@ -444,33 +771,129 @@ export function MemorialPage({
                 {photoError && <p className="text-xs text-[#E3010B]">{photoError}</p>}
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-[#525B68]">
-                  {lang === 'de' ? 'Vor- und Nachname *' : lang === 'ar' ? 'الاسم الكامل *' : 'Adı Soyadı *'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={140}
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder={lang === 'de' ? 'z. B. Ahmet Yılmaz' : 'Örn: Ahmet Yılmaz'}
-                  className="w-full px-3.5 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
-                />
+              {/* Separate First Name & Last Name */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Vorname *' : lang === 'ar' ? 'الاسم الأول *' : 'Adı *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    placeholder={lang === 'de' ? 'z. B. Ahmet' : 'Örn: Ahmet'}
+                    className="w-full px-3.5 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Nachname *' : lang === 'ar' ? 'الكنية *' : 'Soyadı *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder={lang === 'de' ? 'z. B. Yılmaz' : 'Örn: Yılmaz'}
+                    className="w-full px-3.5 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
+                  />
+                </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-[#525B68]">
-                  {lang === 'de' ? 'Sterbejahr' : lang === 'ar' ? 'سنة الوفاة' : 'Ölüm Yılı'}
-                </label>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={deathYear}
-                  onChange={(e) => setDeathYear(e.target.value)}
-                  placeholder={lang === 'de' ? 'z. B. 2024 oder 1948 - 2024' : 'Örn: 2024 veya 1948 - 2024'}
-                  className="w-full px-3.5 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono tabular-nums"
-                />
+              {/* Separate Birth Date & Death Date (accepts text OR native date picker) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Geburtsdatum' : lang === 'ar' ? 'تاريخ الميلاد' : 'Doğum Tarihi'}
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={birthDate}
+                      onChange={(e) => setBirthDate(e.target.value)}
+                      placeholder={lang === 'de' ? 'TT.MM.JJJJ / JJJJ' : 'GG.AA.YYYY / YYYY'}
+                      className="w-full ps-3 pe-9 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono tabular-nums"
+                      dir="ltr"
+                    />
+                    <input
+                      ref={birthPickerRef}
+                      type="date"
+                      className="sr-only"
+                      onChange={(e) => {
+                        if (e.target.value) setBirthDate(isoToDisplay(e.target.value));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = birthPickerRef.current;
+                        if (!el) return;
+                        if (typeof el.showPicker === 'function') {
+                          try {
+                            el.showPicker();
+                          } catch {
+                            el.click();
+                          }
+                        } else {
+                          el.click();
+                        }
+                      }}
+                      title={lang === 'de' ? 'Datum wählen' : 'Takvimden seç'}
+                      className="absolute end-2 p-1 text-[#525B68] hover:text-[#E3010B] cursor-pointer"
+                    >
+                      <Calendar className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[#525B68]">
+                    {lang === 'de' ? 'Sterbedatum' : lang === 'ar' ? 'تاريخ الوفاة' : 'Vefat Tarihi'}
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={deathDate}
+                      onChange={(e) => setDeathDate(e.target.value)}
+                      placeholder={lang === 'de' ? 'TT.MM.JJJJ / JJJJ' : 'GG.AA.YYYY / YYYY'}
+                      className="w-full ps-3 pe-9 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] font-mono tabular-nums"
+                      dir="ltr"
+                    />
+                    <input
+                      ref={deathPickerRef}
+                      type="date"
+                      className="sr-only"
+                      onChange={(e) => {
+                        if (e.target.value) setDeathDate(isoToDisplay(e.target.value));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = deathPickerRef.current;
+                        if (!el) return;
+                        if (typeof el.showPicker === 'function') {
+                          try {
+                            el.showPicker();
+                          } catch {
+                            el.click();
+                          }
+                        } else {
+                          el.click();
+                        }
+                      }}
+                      title={lang === 'de' ? 'Datum wählen' : 'Takvimden seç'}
+                      className="absolute end-2 p-1 text-[#525B68] hover:text-[#E3010B] cursor-pointer"
+                    >
+                      <Calendar className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-1">

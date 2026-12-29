@@ -237,6 +237,7 @@ export default function App() {
   const heroSaveTimerRef = useRef<number | null>(null);
   const localThemeDirtyUntilRef = useRef(0);
   const localElementThemeDirtyUntilRef = useRef(0);
+  const localSubTabColorsDirtyUntilRef = useRef(0);
   const localHeroDirtyUntilRef = useRef(0);
   const hasCloudAnnouncementsRef = useRef(false);
   const hasCloudEventsRef = useRef(false);
@@ -1012,10 +1013,21 @@ export default function App() {
       const safePhoto = entry.photoDataUrl
         ? await shrinkDataUrlForFirestore(entry.photoDataUrl, 320000)
         : '';
+      const cleanFirst = (entry.firstName || '').trim().slice(0, 80);
+      const cleanLast = (entry.lastName || '').trim().slice(0, 80);
+      const cleanFull = (entry.fullName || `${cleanFirst} ${cleanLast}`).trim().slice(0, 140);
+      const cleanBirth = (entry.birthDate || '').trim().slice(0, 40);
+      const cleanDeath = (entry.deathDate || '').trim().slice(0, 40);
+      const cleanDeathYear = (entry.deathYear || cleanDeath).trim().slice(0, 40);
+
       const sanitized: MemorialEntry = {
         id: safeId,
-        fullName: (entry.fullName || '').trim().slice(0, 140),
-        deathYear: (entry.deathYear || '').trim().slice(0, 40),
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        fullName: cleanFull,
+        birthDate: cleanBirth,
+        deathDate: cleanDeath,
+        deathYear: cleanDeathYear,
         note: (entry.note || '').trim().slice(0, 300),
         photoDataUrl: safePhoto,
         sortIndex: Math.min(500, Math.max(0, Math.floor(Number.isFinite(entry.sortIndex) ? entry.sortIndex : 0))),
@@ -1040,7 +1052,11 @@ export default function App() {
         hasCloudMemorialsRef.current = true;
         try {
           await setDoc(doc(db, 'memorials', safeId), {
+            firstName: sanitized.firstName || '',
+            lastName: sanitized.lastName || '',
             fullName: sanitized.fullName,
+            birthDate: sanitized.birthDate || '',
+            deathDate: sanitized.deathDate || '',
             deathYear: sanitized.deathYear,
             note: sanitized.note || '',
             photoDataUrl: sanitized.photoDataUrl || '',
@@ -1049,6 +1065,39 @@ export default function App() {
           });
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `memorials/${safeId}`);
+        }
+      }
+      showToast(t.savedToast);
+    },
+    [isManagerOrAbove, showToast, t.savedToast],
+  );
+
+  const handleReorderMemorialEntries = useCallback(
+    async (nextList: MemorialEntry[]) => {
+      const reindexed = nextList.map((item, idx) => ({
+        ...item,
+        sortIndex: Math.min(500, Math.max(0, idx)),
+      }));
+      setMemorialEntries(reindexed);
+      try {
+        localStorage.setItem('ditib_memorials_v1', JSON.stringify(reindexed));
+      } catch {
+        // ignore storage quota
+      }
+      if (auth.currentUser && isManagerOrAbove) {
+        hasCloudMemorialsRef.current = true;
+        try {
+          const batch = writeBatch(db);
+          reindexed.forEach((item) => {
+            const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+            batch.update(doc(db, 'memorials', safeId), {
+              sortIndex: item.sortIndex,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, 'memorials');
         }
       }
       showToast(t.savedToast);
@@ -1484,6 +1533,7 @@ export default function App() {
         (snap) => {
           if (!snap.exists()) return;
           if (snap.metadata.hasPendingWrites) return;
+          if (Date.now() < localSubTabColorsDirtyUntilRef.current) return;
           const pages = (snap.data() as { pages?: Record<string, string> }).pages;
           if (pages && typeof pages === 'object') {
             setSubTabColors(pages);
@@ -2814,6 +2864,7 @@ export default function App() {
         if (isSuperAdmin) {
           localThemeDirtyUntilRef.current = Date.now() + 2000;
           localElementThemeDirtyUntilRef.current = Date.now() + 2000;
+          localSubTabColorsDirtyUntilRef.current = Date.now() + 2000;
           await Promise.all([
             setDoc(doc(db, 'themeConfig', 'main'), {
               pages: themeMap,
@@ -2821,6 +2872,10 @@ export default function App() {
             }),
             setDoc(doc(db, 'themeConfig', 'elements'), {
               pages: elementThemeMap,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'themeConfig', 'subtabs'), {
+              pages: subTabColors,
               updatedAt: serverTimestamp(),
             }),
           ]);
@@ -4262,6 +4317,7 @@ export default function App() {
 
   const handleChangeSubTabColor = useCallback(
     (key: string, color: string | null) => {
+      localSubTabColorsDirtyUntilRef.current = Date.now() + 2500;
       setSubTabColors((prev) => {
         subTabColorHistoryRef.current = [...subTabColorHistoryRef.current.slice(-29), prev];
         setSubTabColorUndoCount(subTabColorHistoryRef.current.length);
@@ -4273,21 +4329,24 @@ export default function App() {
         } catch {
           // ignore
         }
-        if (isSuperAdmin) {
+        if (auth.currentUser && (isSuperAdmin || isManagerOrAbove)) {
           void setDoc(doc(db, 'themeConfig', 'subtabs'), {
             pages: next,
             updatedAt: serverTimestamp(),
-          }).catch(() => {});
+          }).catch((err) => {
+            handleFirestoreError(err, OperationType.WRITE, 'themeConfig/subtabs');
+          });
         }
         return next;
       });
     },
-    [isSuperAdmin],
+    [isManagerOrAbove, isSuperAdmin],
   );
 
   const handleUndoSubTabColor = useCallback(() => {
     const stack = subTabColorHistoryRef.current;
     if (stack.length === 0) return;
+    localSubTabColorsDirtyUntilRef.current = Date.now() + 2500;
     const previous = stack[stack.length - 1];
     subTabColorHistoryRef.current = stack.slice(0, -1);
     setSubTabColorUndoCount(subTabColorHistoryRef.current.length);
@@ -4297,13 +4356,15 @@ export default function App() {
     } catch {
       // ignore
     }
-    if (isSuperAdmin) {
+    if (auth.currentUser && (isSuperAdmin || isManagerOrAbove)) {
       void setDoc(doc(db, 'themeConfig', 'subtabs'), {
         pages: previous,
         updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      }).catch((err) => {
+        handleFirestoreError(err, OperationType.WRITE, 'themeConfig/subtabs');
+      });
     }
-  }, [isSuperAdmin]);
+  }, [isManagerOrAbove, isSuperAdmin]);
 
   const navigateTo = useCallback((tab: NavTab) => {
     if (tab === 'board') {
@@ -4653,6 +4714,7 @@ export default function App() {
         onSaveMemorialSettings={handleSaveMemorialSettings}
         onSaveMemorialEntry={handleSaveMemorialEntry}
         onDeleteMemorialEntry={handleDeleteMemorialEntry}
+        onReorderMemorialEntries={handleReorderMemorialEntries}
         initialSubTab={initialSub}
         subTabTrigger={homeSubTabTrigger}
         subTabColors={subTabColors}

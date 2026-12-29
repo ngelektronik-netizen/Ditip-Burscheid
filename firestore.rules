@@ -134,7 +134,7 @@ service cloud.firestore {
     function isValidThemeConfig(data) {
       return data.keys().hasAll(['pages', 'updatedAt'])
         && data.keys().hasOnly(['pages', 'updatedAt'])
-        && data.pages is map && data.pages.size() <= 16
+        && data.pages is map && data.pages.size() <= 200
         && data.updatedAt is timestamp;
     }
 
@@ -385,8 +385,12 @@ service cloud.firestore {
 
     function isValidMemorialEntry(data) {
       return data.keys().hasAll(['fullName', 'deathYear', 'sortIndex', 'updatedAt'])
-        && data.keys().hasOnly(['fullName', 'deathYear', 'note', 'photoDataUrl', 'sortIndex', 'updatedAt'])
+        && data.keys().hasOnly(['firstName', 'lastName', 'fullName', 'birthDate', 'deathDate', 'deathYear', 'note', 'photoDataUrl', 'sortIndex', 'updatedAt'])
+        && isOptString(data, 'firstName', 80)
+        && isOptString(data, 'lastName', 80)
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140
+        && isOptString(data, 'birthDate', 40)
+        && isOptString(data, 'deathDate', 40)
         && data.deathYear is string && data.deathYear.size() <= 40
         && isOptString(data, 'note', 300)
         && isOptString(data, 'photoDataUrl', 350000)
@@ -511,9 +515,9 @@ service cloud.firestore {
     match /themeConfig/{docId} {
       allow get: if isValidId(docId);
       allow list: if resource.data.pages is map;
-      allow create: if isValidId(docId) && isSuperAdmin() && isValidThemeConfig(incoming())
+      allow create: if isValidId(docId) && (isSuperAdmin() || (docId == 'subtabs' && isManager())) && isValidThemeConfig(incoming())
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(docId) && isSuperAdmin() && isValidThemeConfig(incoming())
+      allow update: if isValidId(docId) && (isSuperAdmin() || (docId == 'subtabs' && isManager())) && isValidThemeConfig(incoming())
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['pages', 'updatedAt']);
       allow delete: if isValidId(docId) && isSuperAdmin();

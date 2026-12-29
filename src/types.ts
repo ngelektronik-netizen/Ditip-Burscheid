@@ -583,7 +583,11 @@ export interface HutbeConfig {
 
 export interface MemorialEntry {
   id: string;
+  firstName?: string;
+  lastName?: string;
   fullName: string;
+  birthDate?: string;
+  deathDate?: string;
   deathYear: string;
   note?: string;
   photoDataUrl?: string;

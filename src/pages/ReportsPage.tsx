@@ -1213,11 +1213,21 @@ export function ReportsPage({
                 .map((r) => (
                   <article key={r.id} className="bg-white border border-[#E2E5E9] flex flex-col">
                     <div className="aspect-[4/3] bg-[#F1F3F6] border-b border-[#E2E5E9] overflow-hidden flex items-center justify-center">
-                      <img
-                        src={r.imageDataUrl}
-                        alt={r.receiptNo || r.description || 'Quittung'}
-                        className="w-full h-full object-contain"
-                      />
+                      {r.imageDataUrl.startsWith('data:application/pdf') ? (
+                        <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
+                          <FileText className="w-12 h-12 text-[#E3010B]" />
+                          <span className="text-xs font-bold text-[#14181F]">PDF</span>
+                          <span className="text-[11px] font-mono text-[#525B68] break-all line-clamp-2">
+                            {r.fileName || `Quittung_${r.date}.pdf`}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={r.imageDataUrl}
+                          alt={r.receiptNo || r.description || 'Quittung'}
+                          className="w-full h-full object-contain"
+                        />
+                      )}
                     </div>
                     <div className="p-4 flex items-center justify-between gap-3">
                       <div className="min-w-0">

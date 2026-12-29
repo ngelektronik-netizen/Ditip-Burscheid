@@ -546,7 +546,7 @@ export function CommitteesPage({
     const file = e.target.files?.[0];
     if (!file || !editing) return;
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 260, 260, 0.8);
+      const dataUrl = await compressImageFileToDataUrl(file, 360, 360, 0.82);
       setEditing({ ...editing, photoDataUrl: dataUrl });
     } catch {
       // ignore invalid image
@@ -651,11 +651,11 @@ export function CommitteesPage({
                           <img
                             src={person.photoDataUrl}
                             alt={person.fullName || person.roleTitle}
-                            className="w-12 h-12 rounded-xl object-cover border border-[#E2E5E9] shrink-0"
+                            className="w-20 h-20 rounded-xl object-cover object-top border border-[#E2E5E9] shrink-0"
                           />
                         ) : (
-                          <div className="w-12 h-12 rounded-xl bg-[#FEF2F2] border border-[#E3010B]/20 flex items-center justify-center text-sm font-bold text-[#E3010B] shrink-0">
-                            {person.fullName ? getInitials(person.fullName) : <Users className="w-5 h-5" />}
+                          <div className="w-20 h-20 rounded-xl bg-[#FEF2F2] border border-[#E3010B]/20 flex items-center justify-center text-lg font-bold text-[#E3010B] shrink-0">
+                            {person.fullName ? getInitials(person.fullName) : <Users className="w-7 h-7" />}
                           </div>
                         )}
                         <div className="min-w-0">
@@ -765,12 +765,12 @@ export function CommitteesPage({
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  className="w-20 h-20 rounded-xl bg-[#F8F9FA] border border-dashed border-[#BFC5CE] hover:border-[#E3010B] flex flex-col items-center justify-center overflow-hidden cursor-pointer shrink-0"
+                  className="w-28 h-28 rounded-xl bg-[#F8F9FA] border border-dashed border-[#BFC5CE] hover:border-[#E3010B] flex flex-col items-center justify-center overflow-hidden cursor-pointer shrink-0"
                 >
                   {editing.photoDataUrl ? (
-                    <img src={editing.photoDataUrl} alt="" className="w-full h-full object-cover" />
+                    <img src={editing.photoDataUrl} alt="" className="w-full h-full object-cover object-top" />
                   ) : (
-                    <Camera className="w-5 h-5 text-[#525B68]" />
+                    <Camera className="w-7 h-7 text-[#525B68]" />
                   )}
                 </button>
                 <input

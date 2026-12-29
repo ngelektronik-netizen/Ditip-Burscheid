@@ -113,6 +113,7 @@ interface HomePageProps {
   onSaveMemorialSettings?: (next: MemorialSettings) => Promise<void> | void;
   onSaveMemorialEntry?: (entry: MemorialEntry) => Promise<void> | void;
   onDeleteMemorialEntry?: (id: string) => Promise<void> | void;
+  onReorderMemorialEntries?: (next: MemorialEntry[]) => Promise<void> | void;
   // External sub-tab routing & coloring
   initialSubTab?: HomeSubTab;
   subTabTrigger?: number;
@@ -201,6 +202,7 @@ export function HomePage({
   onSaveMemorialSettings = () => {},
   onSaveMemorialEntry = () => {},
   onDeleteMemorialEntry = () => {},
+  onReorderMemorialEntries,
   initialSubTab,
   subTabTrigger,
   subTabColors = {},
@@ -1138,6 +1140,7 @@ export function HomePage({
             onSaveSettings={onSaveMemorialSettings}
             onSaveEntry={onSaveMemorialEntry}
             onDeleteEntry={onDeleteMemorialEntry}
+            onReorderEntries={onReorderMemorialEntries}
           />
         )}
       </div>

@@ -191,6 +191,25 @@ const DE_CATEGORY_LABELS: Record<string, string> = {
   other_expense: 'Sonstige Ausgaben',
 };
 
+export function isPdfDataUrl(dataUrl?: string | null): boolean {
+  return Boolean(dataUrl && dataUrl.startsWith('data:application/pdf'));
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const parts = dataUrl.split(',');
+  const header = parts[0] || '';
+  const b64 = parts[1] || '';
+  const mimeMatch = header.match(/data:([^;]+);base64/);
+  const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
 export async function generateReceiptPdf(
   receipt: {
     receiptNo?: string;
@@ -204,6 +223,13 @@ export async function generateReceiptPdf(
   privateConfig: PrivateConfig | null,
   downloadName?: string,
 ): Promise<Blob> {
+  if (isPdfDataUrl(receipt.imageDataUrl)) {
+    const blob = dataUrlToBlob(receipt.imageDataUrl);
+    if (downloadName) {
+      triggerFileDownload(blob, downloadName.endsWith('.pdf') ? downloadName : `${downloadName}.pdf`);
+    }
+    return blob;
+  }
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const yStart = await addPdfLetterhead(
     doc,
@@ -327,17 +353,32 @@ export async function generateReceiptBundlePdf(
     const imgTop = topY + (r.description ? 8 : 2);
     const maxW = 180;
     const maxH = 272 - imgTop;
-    try {
-      const imgProps = doc.getImageProperties(r.imageDataUrl);
-      const ratio = Math.min(maxW / imgProps.width, maxH / imgProps.height);
-      const drawW = imgProps.width * ratio;
-      const drawH = imgProps.height * ratio;
-      const drawX = 15 + (maxW - drawW) / 2;
+    if (isPdfDataUrl(r.imageDataUrl)) {
       doc.setDrawColor(210, 214, 220);
-      doc.rect(drawX - 1, imgTop - 1, drawW + 2, drawH + 2);
-      doc.addImage(r.imageDataUrl, 'JPEG', drawX, imgTop, drawW, drawH);
-    } catch {
-      doc.text('Bild konnte nicht dargestellt werden.', 15, imgTop + 10);
+      doc.setFillColor(248, 249, 250);
+      doc.rect(15, imgTop, maxW, 38, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(20, 24, 31);
+      doc.text('PDF-Beleg separat hinterlegt', 22, imgTop + 14);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(82, 91, 104);
+      doc.text(pdfSafe(`Dateiname: ${r.fileName || `Quittung_${r.date}.pdf`}`), 22, imgTop + 24);
+      doc.text('Bitte laden Sie diese Original-PDF-Datei in der Belegübersicht herunter.', 22, imgTop + 31);
+    } else {
+      try {
+        const imgProps = doc.getImageProperties(r.imageDataUrl);
+        const ratio = Math.min(maxW / imgProps.width, maxH / imgProps.height);
+        const drawW = imgProps.width * ratio;
+        const drawH = imgProps.height * ratio;
+        const drawX = 15 + (maxW - drawW) / 2;
+        doc.setDrawColor(210, 214, 220);
+        doc.rect(drawX - 1, imgTop - 1, drawW + 2, drawH + 2);
+        doc.addImage(r.imageDataUrl, 'JPEG', drawX, imgTop, drawW, drawH);
+      } catch {
+        doc.text('Bild konnte nicht dargestellt werden.', 15, imgTop + 10);
+      }
     }
   }
 
