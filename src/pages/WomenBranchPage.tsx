@@ -11,11 +11,14 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { Lock, MessageSquare, Plus, Search, ShoppingBag, Trash2, Users } from 'lucide-react';
+import { Lock, MessageSquare, Search, ShoppingBag, Trash2, Users } from 'lucide-react';
+import { BranchFinancePanel } from '../components/BranchFinancePanel';
+import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import { isSyntheticEmail } from '../lib/authRoles';
 import { db, makeSafeId } from '../lib/firebase';
-import { formatCurrency, formatDateDisplay, getInitials, todayIso } from '../lib/format';
-import type { BranchChatMessage, BranchSaleItem, Language, Member } from '../types';
+import { getInitials } from '../lib/format';
+import type { AreaStyleConfig } from '../lib/theme';
+import type { BranchChatMessage, Language, Member } from '../types';
 
 type WomenSubTab = 'verkauf' | 'chat' | 'members';
 
@@ -29,9 +32,18 @@ interface WomenBranchPageProps {
   canModerateChat: boolean;
   canPostChat?: boolean;
   onOpenLogin: () => void;
+  subTabColors?: Record<string, string>;
+  onChangeSubTabColor?: (key: string, hex: string | null) => void;
+  canUndoSubTabColor?: boolean;
+  onUndoSubTabColor?: () => void;
+  canEditColors?: boolean;
+  cardColors?: Record<string, Partial<AreaStyleConfig>>;
+  onChangeCardColor?: (elementKey: string, patch: Partial<AreaStyleConfig>) => void;
+  onResetCardColor?: (elementKey: string) => void;
+  canUndoCardColor?: boolean;
+  onUndoCardColor?: () => void;
 }
 
-const LOCAL_SALES_KEY = 'ditib_women_sales_v1';
 const LOCAL_CHAT_KEY = 'ditib_women_chat_v1';
 
 export function WomenBranchPage({
@@ -44,16 +56,18 @@ export function WomenBranchPage({
   canModerateChat,
   canPostChat = false,
   onOpenLogin,
+  subTabColors = {},
+  onChangeSubTabColor,
+  canUndoSubTabColor = false,
+  onUndoSubTabColor,
+  canEditColors = false,
+  cardColors = {},
+  onChangeCardColor,
+  onResetCardColor,
+  canUndoCardColor = false,
+  onUndoCardColor,
 }: WomenBranchPageProps) {
   const [subTab, setSubTab] = useState<WomenSubTab>('verkauf');
-  const [sales, setSales] = useState<BranchSaleItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(LOCAL_SALES_KEY);
-      return raw ? (JSON.parse(raw) as BranchSaleItem[]) : [];
-    } catch {
-      return [];
-    }
-  });
   const [chats, setChats] = useState<BranchChatMessage[]>(() => {
     try {
       const raw = localStorage.getItem(LOCAL_CHAT_KEY);
@@ -63,12 +77,6 @@ export function WomenBranchPage({
     }
   });
 
-  // Sale form state
-  const [itemName, setItemName] = useState('');
-  const [quantity, setQuantity] = useState('1');
-  const [unitPrice, setUnitPrice] = useState('');
-  const [saleDate, setSaleDate] = useState(todayIso());
-  const [saleNote, setSaleNote] = useState('');
   const [chatText, setChatText] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
 
@@ -76,30 +84,6 @@ export function WomenBranchPage({
   useEffect(() => {
     if (!user) return;
     const unsubs: Array<() => void> = [];
-
-    if (canEditSales || !isMemberReadOnly) {
-      unsubs.push(
-        onSnapshot(
-          query(
-            collection(db, 'branchSales'),
-            where('branch', '==', 'women'),
-            limit(100),
-          ),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<BranchSaleItem, 'id'>) }))
-              .sort((a, b) => b.date.localeCompare(a.date));
-            setSales(list);
-            try {
-              localStorage.setItem(LOCAL_SALES_KEY, JSON.stringify(list));
-            } catch {
-              // ignore
-            }
-          },
-          () => {},
-        ),
-      );
-    }
 
     const isTrustedUser = Boolean(user.emailVerified || isSyntheticEmail(user.email || ''));
     if (isTrustedUser) {
@@ -143,77 +127,6 @@ export function WomenBranchPage({
       .filter((m) => !q || m.fullName.toLocaleLowerCase('tr').includes(q))
       .sort((a, b) => a.fullName.localeCompare(b.fullName, 'tr'));
   }, [memberSearch, members]);
-
-  const totalSales = useMemo(
-    () => sales.reduce((sum, s) => sum + (Number(s.total) || 0), 0),
-    [sales],
-  );
-
-  const handleAddSale = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const qty = Math.max(1, Math.round(Number(quantity) || 1));
-    const price = Math.max(0, Number(String(unitPrice).replace(',', '.')) || 0);
-    if (!itemName.trim()) return;
-    const total = Math.round(qty * price * 100) / 100;
-    const id = makeSafeId('wsale');
-    const item: BranchSaleItem = {
-      id,
-      branch: 'women',
-      itemName: itemName.trim().slice(0, 140),
-      quantity: qty,
-      unitPrice: price,
-      total,
-      date: saleDate,
-      note: saleNote.trim().slice(0, 400),
-      createdBy: user?.uid || 'local',
-    };
-    const next = [item, ...sales];
-    setSales(next);
-    try {
-      localStorage.setItem(LOCAL_SALES_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-    setItemName('');
-    setQuantity('1');
-    setUnitPrice('');
-    setSaleNote('');
-
-    if (user && canEditSales) {
-      try {
-        await setDoc(doc(db, 'branchSales', id), {
-          branch: 'women',
-          itemName: item.itemName,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          total: item.total,
-          date: item.date,
-          note: item.note || '',
-          createdBy: user.uid,
-          createdAt: serverTimestamp(),
-        });
-      } catch {
-        // Already saved locally
-      }
-    }
-  };
-
-  const handleDeleteSale = async (id: string) => {
-    const next = sales.filter((s) => s.id !== id);
-    setSales(next);
-    try {
-      localStorage.setItem(LOCAL_SALES_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-    if (user && canEditSales) {
-      try {
-        await deleteDoc(doc(db, 'branchSales', id));
-      } catch {
-        // ignore
-      }
-    }
-  };
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -271,7 +184,16 @@ export function WomenBranchPage({
   };
 
   const tabs: Array<{ key: WomenSubTab; label: string; icon: typeof ShoppingBag }> = [
-    { key: 'verkauf', label: lang === 'de' ? 'Verkauf' : 'Verkauf / Satış', icon: ShoppingBag },
+    {
+      key: 'verkauf',
+      label:
+        lang === 'de'
+          ? 'Einnahmen & Ausgaben'
+          : lang === 'ar'
+          ? 'الإيرادات والمصروفات'
+          : 'Gelir / Gider (Verkauf)',
+      icon: ShoppingBag,
+    },
     { key: 'chat', label: 'Chat', icon: MessageSquare },
     {
       key: 'members',
@@ -288,180 +210,72 @@ export function WomenBranchPage({
         </h1>
         <p className="text-sm text-[#525B68] mt-1">
           {lang === 'de'
-            ? 'Verkauf, interner Gruppenchat und Mitgliederliste der Frauenabteilung.'
-            : 'Satış takibi (Verkauf), grup sohbeti (Chat) ve kadın üyeler listesi.'}
+            ? 'Einnahmen & Ausgaben (mit Gewinn/Verlust und automatischer Finanz-Übertragung), Gruppenchat und Mitgliederliste.'
+            : 'Gelir / Gider takibi (kâr/zarar hesabı ve otomatik Finanz aktarımı), grup sohbeti ve kadın üyeler listesi.'}
         </p>
       </div>
 
       {/* Sub-tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[#E2E5E9] pb-3">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setSubTab(tab.key)}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border cursor-pointer transition-colors ${
-                active
-                  ? 'bg-[#E3010B] text-white border-[#E3010B]'
-                  : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E5E9] pb-3">
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.key;
+            const customBg = subTabColors[`women:${tab.key}`];
+            const customText = customBg ? getSubTabTextColor(customBg) : undefined;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setSubTab(tab.key)}
+                style={
+                  customBg
+                    ? { backgroundColor: customBg, borderColor: customBg, color: customText }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border cursor-pointer transition-colors ${
+                  customBg
+                    ? active
+                      ? 'ring-2 ring-offset-1 ring-[#14181F]/35 shadow-sm'
+                      : 'opacity-90 hover:opacity-100'
+                    : active
+                    ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                    : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {canEditColors && onChangeSubTabColor && (
+          <SubTabPaletteButton
+            lang={lang}
+            label={tabs.find((t) => t.key === subTab)?.label || subTab}
+            value={subTabColors[`women:${subTab}`]}
+            onChange={(hex) => onChangeSubTabColor(`women:${subTab}`, hex)}
+            canUndo={canUndoSubTabColor}
+            onUndo={onUndoSubTabColor}
+          />
+        )}
       </div>
 
-      {/* Verkauf */}
+      {/* Gelir / Gider (Einnahmen & Ausgaben) */}
       {subTab === 'verkauf' && (
-        <div className="space-y-4">
-          <div className="bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs text-[#525B68]">
-                {lang === 'de' ? 'Gesamtumsatz (Verkauf)' : 'Toplam Satış'}
-              </p>
-              <p className="font-mono text-2xl font-bold text-[#15803D] tabular-nums">
-                {formatCurrency(totalSales, lang)}
-              </p>
-            </div>
-            <span className="text-xs font-mono text-[#525B68] tabular-nums">
-              {sales.length} {lang === 'de' ? 'Einträge' : 'kayıt'}
-            </span>
-          </div>
-
-          {canEditSales && (
-            <form
-              onSubmit={handleAddSale}
-              className="bg-white border border-[#E2E5E9] rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
-            >
-              <div className="sm:col-span-4">
-                <label className="block text-xs font-medium text-[#525B68] mb-1">
-                  {lang === 'de' ? 'Artikel / Produkt' : 'Ürün / Satış Adı'} *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={itemName}
-                  onChange={(e) => setItemName(e.target.value)}
-                  placeholder="z.B. Börek, Gözleme, Baklava..."
-                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-[#525B68] mb-1">
-                  {lang === 'de' ? 'Menge' : 'Adet'}
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl font-mono"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-[#525B68] mb-1">
-                  {lang === 'de' ? 'Preis (€)' : 'Birim Fiyat (€)'} *
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  value={unitPrice}
-                  onChange={(e) => setUnitPrice(e.target.value)}
-                  placeholder="0.00"
-                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl font-mono"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-[#525B68] mb-1">
-                  {lang === 'de' ? 'Datum' : 'Tarih'}
-                </label>
-                <input
-                  type="date"
-                  value={saleDate}
-                  onChange={(e) => setSaleDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="submit"
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  {lang === 'de' ? 'Speichern' : 'Ekle'}
-                </button>
-              </div>
-              <div className="sm:col-span-12">
-                <input
-                  type="text"
-                  value={saleNote}
-                  onChange={(e) => setSaleNote(e.target.value)}
-                  placeholder={lang === 'de' ? 'Notiz (optional)' : 'Not (isteğe bağlı)'}
-                  className="w-full px-3 py-2 text-xs border border-[#E2E5E9] rounded-xl"
-                />
-              </div>
-            </form>
-          )}
-
-          <div className="bg-white border border-[#E2E5E9] rounded-2xl overflow-x-auto">
-            {sales.length === 0 ? (
-              <p className="p-8 text-center text-sm text-[#525B68]">
-                {lang === 'de' ? 'Noch keine Verkäufe erfasst.' : 'Henüz satış kaydı bulunmuyor.'}
-              </p>
-            ) : (
-              <table className="w-full text-sm border-collapse min-w-[500px]">
-                <thead>
-                  <tr className="bg-[#F8F9FA] border-b border-[#E2E5E9] text-xs font-semibold text-[#525B68]">
-                    <th className="py-2.5 px-4 text-start">{lang === 'de' ? 'Datum' : 'Tarih'}</th>
-                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Artikel' : 'Ürün'}</th>
-                    <th className="py-2.5 px-3 text-center">{lang === 'de' ? 'Menge' : 'Adet'}</th>
-                    <th className="py-2.5 px-3 text-end">{lang === 'de' ? 'Einzelpreis' : 'Birim'}</th>
-                    <th className="py-2.5 px-4 text-end">{lang === 'de' ? 'Gesamt' : 'Toplam'}</th>
-                    {canEditSales && <th className="py-2.5 px-3 w-12"></th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E5E9]">
-                  {sales.map((s) => (
-                    <tr key={s.id} className="hover:bg-[#F8F9FA]">
-                      <td className="py-2.5 px-4 font-mono text-xs text-[#525B68] tabular-nums">
-                        {formatDateDisplay(s.date, lang)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <p className="font-semibold text-[#14181F]">{s.itemName}</p>
-                        {s.note && <p className="text-xs text-[#525B68]">{s.note}</p>}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-mono tabular-nums">{s.quantity}</td>
-                      <td className="py-2.5 px-3 text-end font-mono text-xs tabular-nums">
-                        {formatCurrency(s.unitPrice, lang)}
-                      </td>
-                      <td className="py-2.5 px-4 text-end font-mono font-semibold text-[#15803D] tabular-nums">
-                        {formatCurrency(s.total, lang)}
-                      </td>
-                      {canEditSales && (
-                        <td className="py-2.5 px-3 text-end">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSale(s.id)}
-                            className="p-1.5 text-[#E3010B] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
+        <BranchFinancePanel
+          branch="women"
+          lang={lang}
+          user={user}
+          canEdit={canEditSales}
+          isMemberReadOnly={isMemberReadOnly}
+          canEditColors={canEditColors}
+          cardColors={cardColors}
+          onChangeCardColor={onChangeCardColor}
+          onResetCardColor={onResetCardColor}
+          canUndoCardColor={canUndoCardColor}
+          onUndoCardColor={onUndoCardColor}
+        />
       )}
 
       {/* Chat */}

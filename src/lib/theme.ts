@@ -101,9 +101,12 @@ export function hexToRgba(hex: string, opacityPercent: number): string {
           .map((c) => c + c)
           .join('')
       : clean.padEnd(6, '0').slice(0, 6);
-  const r = parseInt(full.slice(0, 2), 16) || 255;
-  const g = parseInt(full.slice(2, 4), 16) || 255;
-  const b = parseInt(full.slice(4, 6), 16) || 255;
+  const parsedR = parseInt(full.slice(0, 2), 16);
+  const parsedG = parseInt(full.slice(2, 4), 16);
+  const parsedB = parseInt(full.slice(4, 6), 16);
+  const r = Number.isNaN(parsedR) ? 255 : parsedR;
+  const g = Number.isNaN(parsedG) ? 255 : parsedG;
+  const b = Number.isNaN(parsedB) ? 255 : parsedB;
   const a = Math.max(0, Math.min(100, Number.isFinite(opacityPercent) ? opacityPercent : 100)) / 100;
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
@@ -155,7 +158,7 @@ export function elementKeyToCssSelector(page: NavTab, elementKey: string): strin
   const prefix = `[data-sheet-page="${page}"]`;
   if (elementKey.startsWith('id:')) {
     const id = elementKey.slice(3).replace(/[^a-zA-Z0-9_\-:.]/g, '');
-    return `${prefix} [data-color-id="${id}"]`;
+    return `#root ${prefix} [data-color-id="${id}"]`;
   }
   if (elementKey.startsWith('sel:')) {
     return `${prefix} ${elementKey.slice(4)}`;

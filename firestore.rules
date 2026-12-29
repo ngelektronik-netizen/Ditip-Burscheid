@@ -635,11 +635,18 @@ service cloud.firestore {
       allow delete: if isValidId(paymentId) && isSuperAdmin();
     }
 
-    // Private cash register ledger (Kasse)
+    function isBranchTaggedTx(data) {
+      return data.category in ['kermes_sales', 'other_expense']
+        && ('notes' in data) && data.notes is string
+        && data.notes.matches('.*\\[(KADIN_KOLLARI|GENCLIK_KOLLARI)\\].*')
+        && data.notes.matches('.*\\[FINANZ\\].*');
+    }
+
+    // Private cash register ledger (Kasse & Finanz)
     match /transactions/{txId} {
       allow get: if isValidId(txId) && (isStaff() || isApprovedFor('kasse') || isApprovedFor('reports'));
       allow list: if isStaff() || isApprovedFor('kasse') || isApprovedFor('reports');
-      allow create: if isValidId(txId) && isTreasurer() && isValidCashTransaction(incoming())
+      allow create: if isValidId(txId) && (isTreasurer() || (isStaff() && isBranchTaggedTx(incoming()))) && isValidCashTransaction(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -651,7 +658,7 @@ service cloud.firestore {
           'type', 'category', 'date', 'year', 'month', 'amount', 'paymentMethod',
           'description', 'personName', 'memberId', 'notes', 'accountCode', 'receiptId', 'receiptNo', 'updatedAt'
         ]);
-      allow delete: if isValidId(txId) && isTreasurer();
+      allow delete: if isValidId(txId) && (isTreasurer() || (isStaff() && isBranchTaggedTx(existing())));
     }
 
     // Private receipt/Kassenbon photos linked to expenses
@@ -749,14 +756,17 @@ service cloud.firestore {
 
     function isValidBranchSale(data) {
       return data.keys().hasAll(['branch', 'itemName', 'quantity', 'unitPrice', 'total', 'date', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['branch', 'itemName', 'quantity', 'unitPrice', 'total', 'date', 'note', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['branch', 'type', 'itemName', 'quantity', 'unitPrice', 'total', 'date', 'paymentMethod', 'note', 'linkedTxId', 'createdBy', 'createdAt'])
         && data.branch in ['women', 'youth']
+        && (!('type' in data) || data.type in ['income', 'expense'])
         && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 140
         && data.quantity is number && data.quantity >= 1 && data.quantity <= 10000
         && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000
         && data.total is number && data.total >= 0 && data.total <= 1000000
         && isValidDateString(data.date)
+        && (!('paymentMethod' in data) || data.paymentMethod in ['cash', 'bank'])
         && isOptString(data, 'note', 400)
+        && isOptString(data, 'linkedTxId', 128)
         && isValidId(data.createdBy)
         && data.createdAt is timestamp;
     }
@@ -785,14 +795,18 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Kadın Kolları / Gençlik Kolları Sales (Verkauf)
+    // Kadın Kolları / Gençlik Kolları Einnahmen & Ausgaben (synced to Finanz)
     match /branchSales/{saleId} {
       allow get: if isValidId(saleId) && (isStaff() || isApprovedFor('women') || isApprovedFor('youth'));
       allow list: if isStaff() || isApprovedFor('women') || isApprovedFor('youth');
       allow create: if isValidId(saleId) && isStaff() && isValidBranchSale(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time;
-      allow update: if false;
+      allow update: if isValidId(saleId) && isStaff() && isValidBranchSale(incoming())
+        && incoming().branch == existing().branch
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['linkedTxId']);
       allow delete: if isValidId(saleId) && isStaff();
     }
 

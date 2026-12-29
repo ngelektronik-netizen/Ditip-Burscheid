@@ -11,12 +11,15 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { CalendarDays, MapPin, MessageSquare, Plus, Search, Trash2, Users } from 'lucide-react';
+import { CalendarDays, MapPin, MessageSquare, Plus, Search, ShoppingBag, Trash2, Users } from 'lucide-react';
+import { BranchFinancePanel } from '../components/BranchFinancePanel';
+import { getSubTabTextColor, SubTabPaletteButton } from '../components/SubTabPaletteButton';
 import { db, makeSafeId } from '../lib/firebase';
 import { calculateAge, formatDateDisplay, getInitials, todayIso } from '../lib/format';
+import type { AreaStyleConfig } from '../lib/theme';
 import type { BranchActivity, BranchChatMessage, Language, Member } from '../types';
 
-type YouthSubTab = 'activities' | 'chat' | 'members';
+type YouthSubTab = 'activities' | 'finance' | 'chat' | 'members';
 
 interface YouthBranchPageProps {
   lang: Language;
@@ -27,6 +30,16 @@ interface YouthBranchPageProps {
   isMemberReadOnly: boolean;
   canModerateChat: boolean;
   onOpenLogin: () => void;
+  subTabColors?: Record<string, string>;
+  onChangeSubTabColor?: (key: string, hex: string | null) => void;
+  canUndoSubTabColor?: boolean;
+  onUndoSubTabColor?: () => void;
+  canEditColors?: boolean;
+  cardColors?: Record<string, Partial<AreaStyleConfig>>;
+  onChangeCardColor?: (elementKey: string, patch: Partial<AreaStyleConfig>) => void;
+  onResetCardColor?: (elementKey: string) => void;
+  canUndoCardColor?: boolean;
+  onUndoCardColor?: () => void;
 }
 
 const LOCAL_ACT_KEY = 'ditib_youth_activities_v1';
@@ -41,6 +54,16 @@ export function YouthBranchPage({
   isMemberReadOnly,
   canModerateChat,
   onOpenLogin,
+  subTabColors = {},
+  onChangeSubTabColor,
+  canUndoSubTabColor = false,
+  onUndoSubTabColor,
+  canEditColors = false,
+  cardColors = {},
+  onChangeCardColor,
+  onResetCardColor,
+  canUndoCardColor = false,
+  onUndoCardColor,
 }: YouthBranchPageProps) {
   const [subTab, setSubTab] = useState<YouthSubTab>('activities');
   const [activities, setActivities] = useState<BranchActivity[]>(() => {
@@ -255,6 +278,16 @@ export function YouthBranchPage({
 
   const tabs: Array<{ key: YouthSubTab; label: string; icon: typeof CalendarDays }> = [
     { key: 'activities', label: lang === 'de' ? 'Aktivitäten' : 'Aktiviteler', icon: CalendarDays },
+    {
+      key: 'finance',
+      label:
+        lang === 'de'
+          ? 'Einnahmen & Ausgaben'
+          : lang === 'ar'
+          ? 'الإيرادات والمصروفات'
+          : 'Gelir / Gider (Verkauf)',
+      icon: ShoppingBag,
+    },
     { key: 'chat', label: 'Chat', icon: MessageSquare },
     { key: 'members', label: lang === 'de' ? 'Mitglieder' : 'Üyeler', icon: Users },
   ];
@@ -267,32 +300,55 @@ export function YouthBranchPage({
         </h1>
         <p className="text-sm text-[#525B68] mt-1">
           {lang === 'de'
-            ? 'Aktivitäten, Gruppenchat und Jugendmitglieder.'
-            : 'Gençlik aktiviteleri, grup sohbeti (Chat) ve genç/çocuk üyeler listesi.'}
+            ? 'Aktivitäten, Einnahmen & Ausgaben (automatisch nach Finanz übertragen), Gruppenchat und Jugendmitglieder.'
+            : 'Gençlik aktiviteleri, gelir / gider takibi (kâr/zarar ve otomatik Finanz aktarımı), grup sohbeti ve genç üyeler listesi.'}
         </p>
       </div>
 
       {/* Sub-tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[#E2E5E9] pb-3">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setSubTab(tab.key)}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border cursor-pointer transition-colors ${
-                active
-                  ? 'bg-[#0B2D59] text-white border-[#0B2D59]'
-                  : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E5E9] pb-3">
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.key;
+            const customBg = subTabColors[`youth:${tab.key}`];
+            const customText = customBg ? getSubTabTextColor(customBg) : undefined;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setSubTab(tab.key)}
+                style={
+                  customBg
+                    ? { backgroundColor: customBg, borderColor: customBg, color: customText }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border cursor-pointer transition-colors ${
+                  customBg
+                    ? active
+                      ? 'ring-2 ring-offset-1 ring-[#14181F]/35 shadow-sm'
+                      : 'opacity-90 hover:opacity-100'
+                    : active
+                    ? 'bg-[#0B2D59] text-white border-[#0B2D59]'
+                    : 'bg-white text-[#14181F] border-[#E2E5E9] hover:bg-[#F1F3F6]'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {canEditColors && onChangeSubTabColor && (
+          <SubTabPaletteButton
+            lang={lang}
+            label={tabs.find((t) => t.key === subTab)?.label || subTab}
+            value={subTabColors[`youth:${subTab}`]}
+            onChange={(hex) => onChangeSubTabColor(`youth:${subTab}`, hex)}
+            canUndo={canUndoSubTabColor}
+            onUndo={onUndoSubTabColor}
+          />
+        )}
       </div>
 
       {/* Aktiviteler */}
@@ -411,6 +467,23 @@ export function YouthBranchPage({
             </div>
           )}
         </div>
+      )}
+
+      {/* Gelir / Gider (Einnahmen & Ausgaben) */}
+      {subTab === 'finance' && (
+        <BranchFinancePanel
+          branch="youth"
+          lang={lang}
+          user={user}
+          canEdit={canEditActivities}
+          isMemberReadOnly={isMemberReadOnly}
+          canEditColors={canEditColors}
+          cardColors={cardColors}
+          onChangeCardColor={onChangeCardColor}
+          onResetCardColor={onResetCardColor}
+          canUndoCardColor={canUndoCardColor}
+          onUndoCardColor={onUndoCardColor}
+        />
       )}
 
       {/* Chat */}

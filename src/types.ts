@@ -727,12 +727,15 @@ export type BranchType = 'women' | 'youth';
 export interface BranchSaleItem {
   id: string;
   branch: BranchType;
+  type?: TransactionType;
   itemName: string;
   quantity: number;
   unitPrice: number;
   total: number;
   date: string;
+  paymentMethod?: PaymentMethod;
   note?: string;
+  linkedTxId?: string;
   createdBy: string;
   createdAt?: unknown;
 }

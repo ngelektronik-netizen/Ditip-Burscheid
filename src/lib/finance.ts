@@ -8,6 +8,8 @@ import {
 export const AUTO_DUES_PREFIX = 'auto_dues_';
 export const KASSE_TAG = '[KASSE]';
 export const FINANZ_TAG = '[FINANZ]';
+export const WOMEN_BRANCH_TAG = '[KADIN_KOLLARI]';
+export const YOUTH_BRANCH_TAG = '[GENCLIK_KOLLARI]';
 
 export type LedgerScope = 'kasse' | 'finanz';
 
@@ -25,11 +27,33 @@ export function tagNotesWithLedger(notes: string, scope: LedgerScope): string {
   return clean ? `${clean} ${tag}` : tag;
 }
 
+export function tagNotesWithBranchAndFinanz(
+  notes: string,
+  branch: 'women' | 'youth',
+): string {
+  const branchTag = branch === 'women' ? WOMEN_BRANCH_TAG : YOUTH_BRANCH_TAG;
+  const clean = stripLedgerTag(notes)
+    .replace(/\[KADIN_KOLLARI\]/gi, '')
+    .replace(/\[GENCLIK_KOLLARI\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return clean ? `${clean} ${branchTag} ${FINANZ_TAG}` : `${branchTag} ${FINANZ_TAG}`;
+}
+
 export function stripLedgerTag(notes?: string | null): string {
   if (!notes) return '';
   return notes
     .replace(/\[KASSE\]/gi, '')
     .replace(/\[FINANZ\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function formatLedgerNotesDisplay(notes?: string | null): string {
+  if (!notes) return '';
+  return stripLedgerTag(notes)
+    .replace(/\[KADIN_KOLLARI\]/gi, 'Kadın Kolları')
+    .replace(/\[GENCLIK_KOLLARI\]/gi, 'Gençlik Kolları')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

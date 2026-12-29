@@ -80,7 +80,7 @@ export function SubTabPaletteButton({
       : `"${label}" kart rengini değiştir`;
 
   return (
-    <div ref={wrapRef} className="relative inline-flex shrink-0">
+    <div ref={wrapRef} data-palette-drawer="true" className="relative inline-flex shrink-0">
       <button
         type="button"
         onClick={(e) => {

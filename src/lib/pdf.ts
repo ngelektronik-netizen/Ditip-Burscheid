@@ -13,7 +13,7 @@ import {
   resolveKontenInfo,
   SKR_ACCOUNTS,
 } from '../types';
-import { isIncludedInFinanzamt, stripLedgerTag } from './finance';
+import { formatLedgerNotesDisplay, isIncludedInFinanzamt } from './finance';
 import { amountToGermanWords, formatCurrencyPlain, formatDateDisplay, triggerFileDownload } from './format';
 
 // jsPDF standard Helvetica handles Latin-1 (German ä, ö, ü, ß, €) cleanly.
@@ -1418,7 +1418,7 @@ export async function generateFinanzamtMonthlyPdf(
         info.sachkonto,
         pdfSafe(info.kostenartDe),
         pdfSafe(info.kostengruppeDe),
-        pdfSafe([t.personName, t.description, stripLedgerTag(t.notes)].filter(Boolean).join(' · ').slice(0, 42)),
+        pdfSafe([t.personName, t.description, formatLedgerNotesDisplay(t.notes)].filter(Boolean).join(' · ').slice(0, 42)),
         t.paymentMethod === 'bank' ? 'Bank' : 'Bar',
         pdfSafe(`${t.type === 'expense' ? '-' : ''}${formatCurrencyPlain(t.amount).replace('€', 'EUR')}`),
       ]);

@@ -18,10 +18,10 @@ import type { Translations } from '../i18n';
 import {
   belongsToLedgerScope,
   buildUnifiedYearTransactions,
+  formatLedgerNotesDisplay,
   isIncludedInFinanzamt,
   isSyntheticDuesTx,
   type LedgerScope,
-  stripLedgerTag,
   tagNotesWithLedger,
 } from '../lib/finance';
 import { formatCurrency, formatDateDisplay, todayIso } from '../lib/format';
@@ -633,7 +633,7 @@ export function KassePage({
                     <div className="text-xs text-[#525B68]">
                       {tx.paymentMethod === 'cash' ? t.payCash : t.payBank}
                       {tx.description ? ` · ${tx.description}` : ''}
-                      {stripLedgerTag(tx.notes) ? ` · ${stripLedgerTag(tx.notes)}` : ''}
+                      {formatLedgerNotesDisplay(tx.notes) ? ` · ${formatLedgerNotesDisplay(tx.notes)}` : ''}
                     </div>
                   </td>
                   <td className="py-2.5 px-3 text-end font-mono font-semibold text-[#15803D] whitespace-nowrap tabular-nums">
@@ -710,7 +710,7 @@ export function KassePage({
                     <div className="text-xs text-[#525B68]">
                       {tx.paymentMethod === 'cash' ? t.payCash : t.payBank}
                       {tx.description ? ` · ${tx.description}` : ''}
-                      {stripLedgerTag(tx.notes) ? ` · ${stripLedgerTag(tx.notes)}` : ''}
+                      {formatLedgerNotesDisplay(tx.notes) ? ` · ${formatLedgerNotesDisplay(tx.notes)}` : ''}
                       {hasReceipt ? ` · ${t.receiptAttachedLabel}` : ''}
                     </div>
                   </td>
@@ -857,7 +857,7 @@ export function KassePage({
           kostenkategorieLabel: lang === 'de' ? info.kostenkategorieDe : info.kostenkategorieTr,
           type: tx.type,
           personLabel:
-            [tx.personName, tx.description, stripLedgerTag(tx.notes)]
+            [tx.personName, tx.description, formatLedgerNotesDisplay(tx.notes)]
               .filter(Boolean)
               .join(' · ') || '—',
           amount: tx.amount,

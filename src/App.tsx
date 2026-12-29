@@ -1167,7 +1167,9 @@ export default function App() {
       if (picked && pageAttr) {
         try {
           const fullSel = elementKeyToCssSelector(pageAttr, picked.key);
-          const innerSel = fullSel.replace(`[data-sheet-page="${pageAttr}"] `, '');
+          const innerSel = fullSel
+            .replace(/^#root\s+/, '')
+            .replace(`[data-sheet-page="${pageAttr}"] `, '');
           nextEl = root.querySelector(innerSel) as HTMLElement | null;
         } catch {
           nextEl = null;
@@ -2273,34 +2275,48 @@ export default function App() {
   // Theme editing handlers (with automatic debounced live sync to Firestore for all phones)
   const scheduleThemeCloudSync = useCallback(
     (nextTheme: AppThemeMap) => {
-      localThemeDirtyUntilRef.current = Date.now() + 2500;
+      localThemeDirtyUntilRef.current = Date.now() + 4000;
       if (!auth.currentUser || !isSuperAdmin) return;
       if (themeSaveTimerRef.current) {
         window.clearTimeout(themeSaveTimerRef.current);
       }
       themeSaveTimerRef.current = window.setTimeout(() => {
+        localThemeDirtyUntilRef.current = Date.now() + 4000;
         void setDoc(doc(db, 'themeConfig', 'main'), {
           pages: nextTheme,
           updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }, 900);
+        })
+          .then(() => {
+            localThemeDirtyUntilRef.current = Date.now() + 2000;
+          })
+          .catch((err) => {
+            console.warn('themeConfig/main sync failed:', err);
+          });
+      }, 600);
     },
     [isSuperAdmin],
   );
 
   const scheduleElementThemeCloudSync = useCallback(
     (nextElements: AppElementThemeMap) => {
-      localElementThemeDirtyUntilRef.current = Date.now() + 2500;
+      localElementThemeDirtyUntilRef.current = Date.now() + 4000;
       if (!auth.currentUser || !isSuperAdmin) return;
       if (elementThemeSaveTimerRef.current) {
         window.clearTimeout(elementThemeSaveTimerRef.current);
       }
       elementThemeSaveTimerRef.current = window.setTimeout(() => {
+        localElementThemeDirtyUntilRef.current = Date.now() + 4000;
         void setDoc(doc(db, 'themeConfig', 'elements'), {
           pages: nextElements,
           updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }, 900);
+        })
+          .then(() => {
+            localElementThemeDirtyUntilRef.current = Date.now() + 2000;
+          })
+          .catch((err) => {
+            console.warn('themeConfig/elements sync failed:', err);
+          });
+      }, 600);
     },
     [isSuperAdmin],
   );
@@ -4806,6 +4822,16 @@ export default function App() {
             canModerateChat={isSuperAdmin || isManagerOrAbove}
             canPostChat={canPostWomenChat}
             onOpenLogin={() => setLoginModalOpen(true)}
+            subTabColors={subTabColors}
+            onChangeSubTabColor={handleChangeSubTabColor}
+            canUndoSubTabColor={subTabColorUndoCount > 0}
+            onUndoSubTabColor={handleUndoSubTabColor}
+            canEditColors={isSuperAdmin}
+            cardColors={elementThemeMap.women || {}}
+            onChangeCardColor={(key, patch) => handleChangeThemeElement('women', key, patch)}
+            onResetCardColor={(key) => handleResetThemeElement('women', key)}
+            canUndoCardColor={themeUndoCount > 0}
+            onUndoCardColor={handleUndoTheme}
           />
         );
       case 'youth':
@@ -4819,6 +4845,16 @@ export default function App() {
             isMemberReadOnly={!isStaff}
             canModerateChat={isSuperAdmin || isManagerOrAbove}
             onOpenLogin={() => setLoginModalOpen(true)}
+            subTabColors={subTabColors}
+            onChangeSubTabColor={handleChangeSubTabColor}
+            canUndoSubTabColor={subTabColorUndoCount > 0}
+            onUndoSubTabColor={handleUndoSubTabColor}
+            canEditColors={isSuperAdmin}
+            cardColors={elementThemeMap.youth || {}}
+            onChangeCardColor={(key, patch) => handleChangeThemeElement('youth', key, patch)}
+            onResetCardColor={(key) => handleResetThemeElement('youth', key)}
+            canUndoCardColor={themeUndoCount > 0}
+            onUndoCardColor={handleUndoTheme}
           />
         );
       case 'members':
@@ -5025,7 +5061,7 @@ export default function App() {
       const cardDecl = buildAreaCssDecls(p.card);
       if (cardDecl) {
         rules.push(
-          `[data-sheet-page="${activeTab}"] section, [data-sheet-page="${activeTab}"] article { ${cardDecl} }`,
+          `[data-sheet-page="${activeTab}"] section, [data-sheet-page="${activeTab}"] article, [data-sheet-page="${activeTab}"] [data-theme-card="true"] { ${cardDecl} }`,
         );
       }
       const tableDecl = buildAreaCssDecls(p.table);
@@ -5042,7 +5078,12 @@ export default function App() {
       }
     }
     if (elMap) {
-      Object.entries(elMap).forEach(([elementKey, override]) => {
+      const sortedEntries = Object.entries(elMap).sort(([a], [b]) => {
+        const aIsId = a.startsWith('id:') ? 1 : 0;
+        const bIsId = b.startsWith('id:') ? 1 : 0;
+        return aIsId - bIsId;
+      });
+      sortedEntries.forEach(([elementKey, override]) => {
         const decl = buildAreaCssDecls(override);
         if (!decl) return;
         const selector = elementKeyToCssSelector(activeTab, elementKey);
