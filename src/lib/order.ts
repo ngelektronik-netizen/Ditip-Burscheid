@@ -18,6 +18,7 @@ export const DEFAULT_HOME_SUB_ORDER: HomeSubTab[] = [
   'board',
   'prayers',
   'religious',
+  'quran',
   'association',
   'gallery',
   'memorial',
@@ -107,6 +108,25 @@ export function mergeTabOrderWithDefaults(saved: unknown): NavTab[] {
   return next;
 }
 
+export function mergeHomeSubOrderWithDefaults(saved: unknown): HomeSubTab[] {
+  const merged = mergeOrderWithDefaults(saved, DEFAULT_HOME_SUB_ORDER);
+  if (!Array.isArray(saved)) return merged;
+  const savedValid = saved.filter((item): item is HomeSubTab =>
+    DEFAULT_HOME_SUB_ORDER.includes(item as HomeSubTab),
+  );
+  let next = [...merged];
+  if (!savedValid.includes('quran')) {
+    next = next.filter((s) => s !== 'quran');
+    const relIdx = next.indexOf('religious');
+    if (relIdx !== -1) {
+      next.splice(relIdx + 1, 0, 'quran');
+    } else {
+      next.push('quran');
+    }
+  }
+  return next;
+}
+
 export function loadLayoutOrder(): LayoutOrderConfig {
   try {
     const raw = localStorage.getItem(LAYOUT_ORDER_STORAGE_KEY);
@@ -114,7 +134,7 @@ export function loadLayoutOrder(): LayoutOrderConfig {
       const parsed = JSON.parse(raw) as Partial<LayoutOrderConfig>;
       return {
         tabOrder: mergeTabOrderWithDefaults(parsed.tabOrder),
-        homeSubOrder: mergeOrderWithDefaults(parsed.homeSubOrder, DEFAULT_HOME_SUB_ORDER),
+        homeSubOrder: mergeHomeSubOrderWithDefaults(parsed.homeSubOrder),
         membersSubOrder: mergeOrderWithDefaults(parsed.membersSubOrder, DEFAULT_MEMBERS_SUB_ORDER),
         kasseSubOrder: mergeOrderWithDefaults(parsed.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
         committeeOrder: mergeOrderWithDefaults(parsed.committeeOrder, DEFAULT_COMMITTEE_ORDER),

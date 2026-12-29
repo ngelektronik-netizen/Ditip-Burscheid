@@ -11,7 +11,8 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { MessageSquare, Plus, Search, ShoppingBag, Trash2, Users } from 'lucide-react';
+import { Lock, MessageSquare, Plus, Search, ShoppingBag, Trash2, Users } from 'lucide-react';
+import { isSyntheticEmail } from '../lib/authRoles';
 import { db, makeSafeId } from '../lib/firebase';
 import { formatCurrency, formatDateDisplay, getInitials, todayIso } from '../lib/format';
 import type { BranchChatMessage, BranchSaleItem, Language, Member } from '../types';
@@ -26,6 +27,7 @@ interface WomenBranchPageProps {
   canEditSales: boolean;
   isMemberReadOnly: boolean;
   canModerateChat: boolean;
+  canPostChat?: boolean;
   onOpenLogin: () => void;
 }
 
@@ -40,6 +42,7 @@ export function WomenBranchPage({
   canEditSales,
   isMemberReadOnly,
   canModerateChat,
+  canPostChat = false,
   onOpenLogin,
 }: WomenBranchPageProps) {
   const [subTab, setSubTab] = useState<WomenSubTab>('verkauf');
@@ -98,7 +101,8 @@ export function WomenBranchPage({
       );
     }
 
-    if (user.emailVerified) {
+    const isTrustedUser = Boolean(user.emailVerified || isSyntheticEmail(user.email || ''));
+    if (isTrustedUser) {
       unsubs.push(
         onSnapshot(
           query(
@@ -214,7 +218,7 @@ export function WomenBranchPage({
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = chatText.trim();
-    if (!clean || !user) return;
+    if (!clean || !user || !canPostChat) return;
     const id = makeSafeId('wmsg');
     const iso = new Date().toISOString();
     const msg: BranchChatMessage = {
@@ -233,7 +237,7 @@ export function WomenBranchPage({
     } catch {
       // ignore
     }
-    if (user.emailVerified) {
+    if (user.emailVerified || isSyntheticEmail(user.email || '')) {
       try {
         await setDoc(doc(db, 'branchChats', id), {
           branch: 'women',
@@ -535,23 +539,36 @@ export function WomenBranchPage({
                   })
                 )}
               </div>
-              <form onSubmit={handleSendChat} className="p-3 sm:p-4 border-t border-[#E2E5E9] flex gap-2 bg-white">
-                <input
-                  type="text"
-                  value={chatText}
-                  onChange={(e) => setChatText(e.target.value)}
-                  maxLength={1000}
-                  placeholder={lang === 'de' ? 'Nachricht schreiben...' : 'Mesaj yazın...'}
-                  className="flex-1 px-3.5 py-2.5 text-sm border border-[#E2E5E9] rounded-xl"
-                />
-                <button
-                  type="submit"
-                  disabled={!chatText.trim()}
-                  className="px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-50 cursor-pointer"
-                >
-                  {lang === 'de' ? 'Senden' : 'Gönder'}
-                </button>
-              </form>
+              {canPostChat ? (
+                <form onSubmit={handleSendChat} className="p-3 sm:p-4 border-t border-[#E2E5E9] flex gap-2 bg-white">
+                  <input
+                    type="text"
+                    value={chatText}
+                    onChange={(e) => setChatText(e.target.value)}
+                    maxLength={1000}
+                    placeholder={lang === 'de' ? 'Nachricht schreiben...' : 'Mesaj yazın...'}
+                    className="flex-1 px-3.5 py-2.5 text-sm border border-[#E2E5E9] rounded-xl"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!chatText.trim()}
+                    className="px-5 py-2.5 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-50 cursor-pointer"
+                  >
+                    {lang === 'de' ? 'Senden' : 'Gönder'}
+                  </button>
+                </form>
+              ) : (
+                <div className="px-4 py-3 border-t border-[#E2E5E9] bg-[#F8F9FA] flex items-center gap-2.5 text-xs text-[#525B68]">
+                  <Lock className="w-4 h-4 text-[#E3010B] shrink-0" />
+                  <span>
+                    {lang === 'de'
+                      ? 'In diesem Chat dürfen nur weibliche Mitglieder sowie Entwickler, Admin, Vorsitzender, Stellv. Vorsitzender, Kasse und Finanz schreiben.'
+                      : lang === 'ar'
+                      ? 'الكتابة في هذه المحادثة متاحة فقط للعضوات والجهات الإدارية المخولة.'
+                      : 'Bu sohbete yalnızca kadın üyeler ile Entwickler, Admin, Başkan, Başkan Yardımcısı, Kasse ve Finanz yazabilir.'}
+                  </span>
+                </div>
+              )}
             </>
           )}
         </section>

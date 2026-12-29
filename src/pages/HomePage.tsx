@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Building2,
   Calendar,
   Check,
@@ -28,7 +29,7 @@ import mosqueLogo3d from '../assets/images/mosque_logo_3d_transparent.png';
 import type { Translations } from '../i18n';
 import { compressImageFileToDataUrl, formatDateDisplay } from '../lib/format';
 import { getDaysRemaining, type ReligiousDayItem } from '../lib/islamic';
-import { DEFAULT_HOME_SUB_ORDER, mergeOrderWithDefaults } from '../lib/order';
+import { mergeHomeSubOrderWithDefaults } from '../lib/order';
 import type { AppThemeMap } from '../lib/theme';
 import { getAreaInlineStyle } from '../lib/theme';
 import type {
@@ -51,6 +52,7 @@ import { AssociationPage } from './AssociationPage';
 import { BoardPage } from './BoardPage';
 import { GalleryPage } from './GalleryPage';
 import { DEFAULT_MEMORIAL_SETTINGS, MemorialPage } from './MemorialPage';
+import { QuranElifbaPage } from './QuranElifbaPage';
 
 export type { HomeSubTab };
 
@@ -132,7 +134,7 @@ function parseMinutes(hhmm: string): number {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-const SUB_TAB_ORDER: HomeSubTab[] = ['board', 'prayers', 'religious', 'association', 'gallery', 'memorial'];
+const SUB_TAB_ORDER: HomeSubTab[] = ['board', 'prayers', 'religious', 'quran', 'association', 'gallery', 'memorial'];
 
 const SUB_TAB_META: Record<
   HomeSubTab,
@@ -149,6 +151,10 @@ const SUB_TAB_META: Record<
   religious: {
     icon: Moon,
     label: { tr: 'Dini Ay ve Günler', de: 'Religiöse Tage', ar: 'الأيام الدينية' },
+  },
+  quran: {
+    icon: BookOpen,
+    label: { tr: 'Kuran & Elifba', de: 'Koran & Elifba', ar: 'القرآن والألفباء' },
   },
   association: {
     icon: Building2,
@@ -229,7 +235,7 @@ export function HomePage({
   const subSectionRef = useRef<HTMLDivElement>(null);
 
   const orderedSubTabs = useMemo(
-    () => mergeOrderWithDefaults(homeSubOrder, DEFAULT_HOME_SUB_ORDER),
+    () => mergeHomeSubOrderWithDefaults(homeSubOrder),
     [homeSubOrder],
   );
 
@@ -1090,7 +1096,10 @@ export function HomePage({
           </div>
         )}
 
-        {/* Sub-Tab 4: Dernek Faaliyetleri + Etkinlik Takvimi */}
+        {/* Sub-Tab 4: Kuran & Elifba */}
+        {subTab === 'quran' && <QuranElifbaPage lang={lang} />}
+
+        {/* Sub-Tab 5: Dernek Faaliyetleri + Etkinlik Takvimi */}
         {subTab === 'association' && (
           <div className="space-y-6">
             <CommunityCalendar

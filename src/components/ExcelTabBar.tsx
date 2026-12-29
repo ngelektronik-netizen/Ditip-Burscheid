@@ -14,6 +14,7 @@ interface ExcelTabBarProps {
   activeTab: NavTab;
   themeMap: AppThemeMap;
   palettePickMode: boolean;
+  canEditColors?: boolean;
   onSelectTab: (tab: NavTab) => void;
   onTogglePalettePick: () => void;
   onPickTabForPalette: (tab: NavTab) => void;
@@ -25,11 +26,13 @@ export function ExcelTabBar({
   activeTab,
   themeMap,
   palettePickMode,
+  canEditColors = false,
   onSelectTab,
   onTogglePalettePick,
   onPickTabForPalette,
   onOpenOrderModal,
 }: ExcelTabBarProps) {
+  const effectivePickMode = canEditColors && palettePickMode;
   return (
     <div className="no-print w-full max-w-full overflow-x-clip bg-[#ECEFF3] border-b border-[#CFD5DE] pt-2">
       <div className="w-full min-w-0 max-w-[1440px] mx-auto px-2.5 sm:px-3 lg:px-6 flex items-end justify-between gap-1.5 sm:gap-2">
@@ -55,7 +58,7 @@ export function ExcelTabBar({
                   type="button"
                   data-excel-tab={tab.key}
                   onClick={() => {
-                    if (palettePickMode) {
+                    if (effectivePickMode) {
                       onPickTabForPalette(tab.key);
                     } else {
                       onSelectTab(tab.key);
@@ -83,7 +86,7 @@ export function ExcelTabBar({
                         ? 'border-[#CFD5DE] border-b-white'
                         : 'border-[#C5CCD6] border-b-[#CFD5DE]'
                       : ''
-                  } ${palettePickMode ? 'ring-1 ring-dashed ring-[#E3010B]/60' : ''}`}
+                  } ${effectivePickMode ? 'ring-1 ring-dashed ring-[#E3010B]/60' : ''}`}
                 >
                   {tab.locked && <Lock className="w-3 h-3 opacity-70 shrink-0" />}
                   <span>{tab.label}</span>
@@ -94,33 +97,37 @@ export function ExcelTabBar({
         </div>
 
         {/* Order + Single Palette Button at the END of the Registerkarte row */}
-        <div className="shrink-0 pb-1.5 ps-1.5 sm:ps-2 border-s border-[#CFD5DE]/70 flex items-center gap-1 sm:gap-1.5">
-          {onOpenOrderModal && (
-            <button
-              type="button"
-              onClick={onOpenOrderModal}
-              title="Sayfa sırasını düzenle"
-              aria-label="Order pages"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B] transition-colors cursor-pointer"
-            >
-              <ListOrdered className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onTogglePalettePick}
-            title="Palette — tıklayıp istediğiniz sekmeye veya alana dokunun"
-            aria-label="Palette"
-            aria-pressed={palettePickMode}
-            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
-              palettePickMode
-                ? 'bg-[#E3010B] text-white border-[#E3010B] shadow-sm'
-                : 'bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B]'
-            }`}
-          >
-            <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
-        </div>
+        {(onOpenOrderModal || canEditColors) && (
+          <div className="shrink-0 pb-1.5 ps-1.5 sm:ps-2 border-s border-[#CFD5DE]/70 flex items-center gap-1 sm:gap-1.5">
+            {onOpenOrderModal && (
+              <button
+                type="button"
+                onClick={onOpenOrderModal}
+                title="Sayfa sırasını düzenle"
+                aria-label="Order pages"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B] transition-colors cursor-pointer"
+              >
+                <ListOrdered className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            )}
+            {canEditColors && (
+              <button
+                type="button"
+                onClick={onTogglePalettePick}
+                title="Palette — tıklayıp istediğiniz sekmeye veya alana dokunun"
+                aria-label="Palette"
+                aria-pressed={effectivePickMode}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
+                  effectivePickMode
+                    ? 'bg-[#E3010B] text-white border-[#E3010B] shadow-sm'
+                    : 'bg-white text-[#14181F] border-[#CFD5DE] hover:border-[#E3010B] hover:text-[#E3010B]'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

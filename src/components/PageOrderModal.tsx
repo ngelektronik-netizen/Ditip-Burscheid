@@ -47,6 +47,7 @@ const HOME_SUB_LABELS: Record<HomeSubTab, Record<Language, string>> = {
   board: { tr: 'Dijital Pano', de: 'Pinnwand', ar: 'لوحة الإعلانات' },
   prayers: { tr: 'Namaz Vakitleri', de: 'Gebetszeiten', ar: 'أوقات الصلاة' },
   religious: { tr: 'Dini Ay ve Günler', de: 'Religiöse Tage', ar: 'الأيام الدينية' },
+  quran: { tr: 'Kuran & Elifba', de: 'Koran & Elifba', ar: 'القرآن والألفباء' },
   association: { tr: 'Dernek Faaliyetleri', de: 'Vereinsaktivitäten', ar: 'أنشطة الجمعية' },
   gallery: { tr: 'Resim Galerisi', de: 'Bildergalerie', ar: 'معرض الصور' },
   memorial: { tr: 'Ahde Vefa', de: 'Ahde Vefa', ar: 'أهد وفا' },

@@ -30,6 +30,7 @@ interface TopBarProps {
   isRefreshing: boolean;
   onOpenPalette: () => void;
   palettePickMode?: boolean;
+  canEditColors?: boolean;
   user: User | null;
   currentRole: AppRole;
   onlineUsers?: OnlineUserEntry[];
@@ -76,6 +77,7 @@ export function TopBar({
   isRefreshing,
   onOpenPalette,
   palettePickMode,
+  canEditColors = false,
   user,
   currentRole,
   onlineUsers = [],
@@ -241,20 +243,22 @@ export function TopBar({
             ))}
           </div>
 
-          {/* Click-to-pick Color Palette icon button */}
-          <button
-            type="button"
-            onClick={onOpenPalette}
-            aria-pressed={Boolean(palettePickMode)}
-            title={lang === 'de' ? 'Farbpalette (klicken & Bereich wählen)' : lang === 'ar' ? 'لوحة الألوان' : 'Renk Paleti (tıklayıp alan seçin)'}
-            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 cursor-pointer ${
-              palettePickMode
-                ? 'bg-[#E3010B] text-white border-[#E3010B]'
-                : 'text-[#14181F] bg-white border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B]'
-            }`}
-          >
-            <Palette className="w-4 h-4" />
-          </button>
+          {/* Click-to-pick Color Palette icon button (Developer & Admin only) */}
+          {canEditColors && (
+            <button
+              type="button"
+              onClick={onOpenPalette}
+              aria-pressed={Boolean(palettePickMode)}
+              title={lang === 'de' ? 'Farbpalette (klicken & Bereich wählen)' : lang === 'ar' ? 'لوحة الألوان' : 'Renk Paleti (tıklayıp alan seçin)'}
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 cursor-pointer ${
+                palettePickMode
+                  ? 'bg-[#E3010B] text-white border-[#E3010B]'
+                  : 'text-[#14181F] bg-white border-[#E2E5E9] hover:border-[#E3010B] hover:text-[#E3010B]'
+              }`}
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Circular Refresh + GitHub Sync button */}
           <button

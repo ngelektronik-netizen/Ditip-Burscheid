@@ -28,7 +28,7 @@ export type KasseSubTab =
   | 'reports'
   | 'stats';
 
-export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'association' | 'gallery' | 'memorial';
+export type HomeSubTab = 'board' | 'prayers' | 'religious' | 'quran' | 'association' | 'gallery' | 'memorial';
 
 export type MembersSubTab = 'list' | 'profile';
 

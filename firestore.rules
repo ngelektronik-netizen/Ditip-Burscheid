@@ -515,9 +515,9 @@ service cloud.firestore {
     match /themeConfig/{docId} {
       allow get: if isValidId(docId);
       allow list: if resource.data.pages is map;
-      allow create: if isValidId(docId) && (isSuperAdmin() || (docId == 'subtabs' && isManager())) && isValidThemeConfig(incoming())
+      allow create: if isValidId(docId) && isSuperAdmin() && isValidThemeConfig(incoming())
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(docId) && (isSuperAdmin() || (docId == 'subtabs' && isManager())) && isValidThemeConfig(incoming())
+      allow update: if isValidId(docId) && isSuperAdmin() && isValidThemeConfig(incoming())
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['pages', 'updatedAt']);
       allow delete: if isValidId(docId) && isSuperAdmin();
@@ -809,13 +809,13 @@ service cloud.firestore {
 
     // Kadın Kolları / Gençlik Kolları Group Chat
     match /branchChats/{msgId} {
-      allow get: if isValidId(msgId) && isVerified();
-      allow list: if isVerified();
-      allow create: if isValidId(msgId) && isVerified() && isValidBranchChat(incoming())
+      allow get: if isValidId(msgId) && isTrustedAuth();
+      allow list: if isTrustedAuth();
+      allow create: if isValidId(msgId) && isTrustedAuth() && isValidBranchChat(incoming())
         && incoming().authorUid == request.auth.uid
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(msgId) && isVerified() && (isManager() || existing().authorUid == request.auth.uid);
+      allow delete: if isValidId(msgId) && isTrustedAuth() && (isManager() || existing().authorUid == request.auth.uid);
     }
 
     function isValidPresence(data, uid) {

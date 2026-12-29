@@ -115,6 +115,7 @@ import {
   DEFAULT_KASSE_SUB_ORDER,
   DEFAULT_MEMBERS_SUB_ORDER,
   loadLayoutOrder,
+  mergeHomeSubOrderWithDefaults,
   mergeOrderWithDefaults,
   mergeTabOrderWithDefaults,
   saveLayoutOrder,
@@ -1197,6 +1198,15 @@ export default function App() {
     };
   }, [palettePickMode]);
 
+  // Immediately close & clear palette state whenever role is not Developer/Admin
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setPalettePickMode(false);
+      setPalettePage(null);
+      setPaletteSelectedElement(null);
+    }
+  }, [isSuperAdmin]);
+
   // Startup connection validation & GitHub status
   useEffect(() => {
     testConnection();
@@ -1557,7 +1567,7 @@ export default function App() {
           if (Array.isArray(d.tabOrder) && Array.isArray(d.kasseSubOrder) && Array.isArray(d.committeeOrder)) {
             const nextOrder: LayoutOrderConfig = {
               tabOrder: mergeTabOrderWithDefaults(d.tabOrder),
-              homeSubOrder: mergeOrderWithDefaults(d.homeSubOrder, DEFAULT_HOME_SUB_ORDER),
+              homeSubOrder: mergeHomeSubOrderWithDefaults(d.homeSubOrder),
               membersSubOrder: mergeOrderWithDefaults(d.membersSubOrder, DEFAULT_MEMBERS_SUB_ORDER),
               kasseSubOrder: mergeOrderWithDefaults(d.kasseSubOrder, DEFAULT_KASSE_SUB_ORDER),
               committeeOrder: mergeOrderWithDefaults(d.committeeOrder, DEFAULT_COMMITTEE_ORDER),
@@ -4317,6 +4327,7 @@ export default function App() {
 
   const handleChangeSubTabColor = useCallback(
     (key: string, color: string | null) => {
+      if (!isSuperAdmin) return;
       localSubTabColorsDirtyUntilRef.current = Date.now() + 2500;
       setSubTabColors((prev) => {
         subTabColorHistoryRef.current = [...subTabColorHistoryRef.current.slice(-29), prev];
@@ -4329,7 +4340,7 @@ export default function App() {
         } catch {
           // ignore
         }
-        if (auth.currentUser && (isSuperAdmin || isManagerOrAbove)) {
+        if (auth.currentUser && isSuperAdmin) {
           void setDoc(doc(db, 'themeConfig', 'subtabs'), {
             pages: next,
             updatedAt: serverTimestamp(),
@@ -4340,10 +4351,11 @@ export default function App() {
         return next;
       });
     },
-    [isManagerOrAbove, isSuperAdmin],
+    [isSuperAdmin],
   );
 
   const handleUndoSubTabColor = useCallback(() => {
+    if (!isSuperAdmin) return;
     const stack = subTabColorHistoryRef.current;
     if (stack.length === 0) return;
     localSubTabColorsDirtyUntilRef.current = Date.now() + 2500;
@@ -4356,7 +4368,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    if (auth.currentUser && (isSuperAdmin || isManagerOrAbove)) {
+    if (auth.currentUser && isSuperAdmin) {
       void setDoc(doc(db, 'themeConfig', 'subtabs'), {
         pages: previous,
         updatedAt: serverTimestamp(),
@@ -4364,7 +4376,7 @@ export default function App() {
         handleFirestoreError(err, OperationType.WRITE, 'themeConfig/subtabs');
       });
     }
-  }, [isManagerOrAbove, isSuperAdmin]);
+  }, [isSuperAdmin]);
 
   const navigateTo = useCallback((tab: NavTab) => {
     if (tab === 'board') {
@@ -4433,6 +4445,7 @@ export default function App() {
       board: navTabLabels.board,
       prayers: lang === 'de' ? 'Gebetszeiten / Qibla' : lang === 'ar' ? 'مواقيت الصلاة' : 'Namaz Vakitleri / Kıble',
       religious: lang === 'de' ? 'Religiöse Tage' : lang === 'ar' ? 'الأيام الدينية' : 'Dini Günler',
+      quran: lang === 'de' ? 'Koran & Elifba' : lang === 'ar' ? 'القرآن والألفباء' : 'Kuran & Elifba',
       association: navTabLabels.association,
       gallery: navTabLabels.gallery,
       memorial: 'Ahde Vefa',
@@ -4565,6 +4578,7 @@ export default function App() {
   }, [accessRequests, canViewPage, isDesignatedApprover, isSuperAdmin, layoutOrder.tabOrder, myCustomPerm, navTabLabels, user]);
 
   const togglePalettePickMode = () => {
+    if (!isSuperAdmin) return;
     setPalettePickMode((prev) => {
       const next = !prev;
       if (next && !palettePage) {
@@ -4575,7 +4589,7 @@ export default function App() {
   };
 
   const handlePickAreaOnCanvas = (e: React.MouseEvent<HTMLElement>) => {
-    if (!palettePickMode) return;
+    if (!isSuperAdmin || !palettePickMode) return;
     const target = e.target as HTMLElement | null;
     if (!target || target.closest('[data-palette-drawer]')) return;
 
@@ -4592,6 +4606,46 @@ export default function App() {
       setPaletteSelectedElement(null);
     }
   };
+
+  // Women branch chat posting rule:
+  // Only female members (K prefix / women_board) OR Developer, Admin, Başkan, Başkan Yardımcısı, Kasse, Finanz.
+  const canPostWomenChat = useMemo(() => {
+    if (!user) return false;
+    if (isSuperAdmin || isTreasurerOrAbove) return true;
+    const staffRole = (myCustomPerm?.staffRole || '').toLowerCase();
+    if (['developer', 'admin', 'treasurer', 'kassa'].includes(staffRole)) return true;
+
+    const emailLower = (user.email || '').trim().toLowerCase();
+    const normName = normalizeSortKey(user.displayName || myCustomPerm?.displayName || '');
+    const exemptRoleRegex = /başkan|baskan|vorsitz|kasse|kasa|kassenwart|finanz|muhasip/i;
+
+    const displayRole = `${myCustomPerm?.displayRole || ''} ${myAccessRequest?.requestedRole || ''}`;
+    if (exemptRoleRegex.test(displayRole)) return true;
+
+    const inCommitteesAllowed = committees.some((cm) => {
+      const cmEmail = (cm.email || '').trim().toLowerCase();
+      const cmName = normalizeSortKey(cm.fullName || '');
+      const matchesUser =
+        (emailLower && cmEmail && cmEmail === emailLower) ||
+        (normName && cmName && cmName === normName);
+      if (!matchesUser) return false;
+      if (cm.group === 'women_board') return true;
+      if (cm.group === 'board' && exemptRoleRegex.test(cm.roleTitle || '')) return true;
+      return false;
+    });
+    if (inCommitteesAllowed) return true;
+
+    const isFemaleMember = members.some((m) => {
+      if (inferMemberGenderFromNo(m.memberNo) !== 'K') return false;
+      const mEmail = (m.email || '').trim().toLowerCase();
+      const mName = normalizeSortKey(m.fullName || '');
+      return (
+        (emailLower && mEmail && mEmail === emailLower) ||
+        (normName && mName && mName === normName)
+      );
+    });
+    return isFemaleMember;
+  }, [committees, isSuperAdmin, isTreasurerOrAbove, members, myAccessRequest?.requestedRole, myCustomPerm, user]);
 
   const pageBgStyle = getAreaInlineStyle(themeMap, activeTab, 'pageBg');
 
@@ -4721,7 +4775,7 @@ export default function App() {
         onChangeSubTabColor={handleChangeSubTabColor}
         canUndoSubTabColor={subTabColorUndoCount > 0}
         onUndoSubTabColor={handleUndoSubTabColor}
-        canEditColors={isSuperAdmin || isManagerOrAbove}
+        canEditColors={isSuperAdmin}
       />
     );
 
@@ -4750,6 +4804,7 @@ export default function App() {
             canEditSales={canEditPage('women')}
             isMemberReadOnly={!isStaff}
             canModerateChat={isSuperAdmin || isManagerOrAbove}
+            canPostChat={canPostWomenChat}
             onOpenLogin={() => setLoginModalOpen(true)}
           />
         );
@@ -4824,7 +4879,7 @@ export default function App() {
               onChangeSubTabColor={handleChangeSubTabColor}
               canUndoSubTabColor={subTabColorUndoCount > 0}
               onUndoSubTabColor={handleUndoSubTabColor}
-              canEditColors={isSuperAdmin || isManagerOrAbove}
+              canEditColors={isSuperAdmin}
               isMemberReadOnly={!isStaff && currentRole === 'member'}
               canManageSignature={isStaff}
             />
@@ -4892,7 +4947,7 @@ export default function App() {
               onChangeSubTabColor={handleChangeSubTabColor}
               canUndoSubTabColor={subTabColorUndoCount > 0}
               onUndoSubTabColor={handleUndoSubTabColor}
-              canEditColors={isSuperAdmin || isTreasurerOrAbove || isManagerOrAbove}
+              canEditColors={isSuperAdmin}
               restrictedSummaryOnly={currentRole === 'manager' && !isSuperAdmin && !myCustomPerm?.pages?.kasse?.edit}
               currentUserKey={user?.uid || user?.email || null}
             />
@@ -5025,6 +5080,7 @@ export default function App() {
         isRefreshing={isRefreshing}
         onOpenPalette={togglePalettePickMode}
         palettePickMode={palettePickMode}
+        canEditColors={isSuperAdmin}
         user={user}
         currentRole={currentRole}
         onlineUsers={onlineUsers}
@@ -5032,15 +5088,17 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      {/* Excel Registerkarte Tab Bar (ONE Palette button at the end of the row!) */}
+      {/* Excel Registerkarte Tab Bar (ONE Palette button at the end of the row — Developer/Admin only!) */}
       <ExcelTabBar
         tabs={excelTabs}
         activeTab={activeTab}
         themeMap={themeMap}
         palettePickMode={palettePickMode}
+        canEditColors={isSuperAdmin}
         onSelectTab={setActiveTab}
         onTogglePalettePick={togglePalettePickMode}
         onPickTabForPalette={(tab) => {
+          if (!isSuperAdmin) return;
           setPalettePage(tab);
           setPaletteSelectedArea('tab');
           setPaletteSelectedElement(null);
@@ -5114,8 +5172,8 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Floating Color Palette Drawer (non-blocking for click-to-pick mode!) */}
-      {palettePage && (
+      {/* Floating Color Palette Drawer (Developer & Admin only!) */}
+      {isSuperAdmin && palettePage && (
         <PaletteDrawer
           lang={lang}
           pageKey={palettePage}
@@ -5174,8 +5232,9 @@ export default function App() {
       <MobileBottomNav
         lang={lang}
         activeTab={activeTab}
+        activeHomeSubTab={homeSubTab}
         isSignedIn={Boolean(user)}
-        onSelectTab={setActiveTab}
+        onSelectTab={navigateTo}
         onOpenLogin={() => setLoginModalOpen(true)}
       />
 
