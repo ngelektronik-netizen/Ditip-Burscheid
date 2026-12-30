@@ -5,6 +5,7 @@ import {
   Palette,
   RefreshCw,
   Save,
+  Undo2,
   Users,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -28,6 +29,10 @@ interface TopBarProps {
   hasUnsavedChanges: boolean;
   onRefreshAll: () => void;
   isRefreshing: boolean;
+  onUndo?: () => void;
+  canUndo?: boolean;
+  isUndoing?: boolean;
+  undoLabel?: string;
   onOpenPalette: () => void;
   palettePickMode?: boolean;
   canEditColors?: boolean;
@@ -75,6 +80,10 @@ export function TopBar({
   hasUnsavedChanges,
   onRefreshAll,
   isRefreshing,
+  onUndo,
+  canUndo = false,
+  isUndoing = false,
+  undoLabel,
   onOpenPalette,
   palettePickMode,
   canEditColors = false,
@@ -270,6 +279,30 @@ export function TopBar({
             className="w-8 h-8 sm:w-10 sm:h-10 rounded-full inline-flex items-center justify-center text-[#14181F] bg-white border border-[#E2E5E9] hover:bg-[#F1F3F6] hover:border-[#14181F] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+          </button>
+
+          {/* Circular Global Rückgängig (Undo) button between Refresh and Save */}
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!onUndo || !canUndo || isUndoing}
+            title={
+              canUndo && undoLabel
+                ? `${lang === 'de' ? 'Rückgängig' : lang === 'ar' ? 'تراجع' : 'Geri Al'}: ${undoLabel}`
+                : lang === 'de'
+                ? 'Rückgängig (keine Änderung)'
+                : lang === 'ar'
+                ? 'تراجع (لا توجد تغييرات)'
+                : 'Geri Al (değişiklik yok)'
+            }
+            aria-label={lang === 'de' ? 'Rückgängig' : lang === 'ar' ? 'تراجع' : 'Geri Al'}
+            className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full inline-flex items-center justify-center border transition-colors shrink-0 ${
+              canUndo && !isUndoing
+                ? 'text-[#0B2D59] bg-white border-[#0B2D59]/40 hover:bg-[#EFF6FF] hover:border-[#0B2D59] cursor-pointer'
+                : 'text-[#94A3B8] bg-[#F8F9FA] border-[#E2E5E9] opacity-55 cursor-not-allowed'
+            }`}
+          >
+            <Undo2 className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isUndoing ? 'animate-pulse' : ''}`} />
           </button>
 
           {/* Global Save (Firebase only) button with rounded corners */}

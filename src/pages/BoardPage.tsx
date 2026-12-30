@@ -133,6 +133,8 @@ export function BoardPage({
   const [sendEmail, setSendEmail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [waShareBanner, setWaShareBanner] = useState<{ text: string; url: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Announcement | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Weekly Friday Hutbe state (bilingual TR / DE + online fetch + weekly archive navigation)
   const [hutbe, setHutbe] = useState<HutbeConfig>(() => loadHutbeConfig());
@@ -1023,12 +1025,9 @@ export function BoardPage({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(t.confirmDelete)) {
-                              onDeleteAnnouncement(item.id);
-                            }
-                          }}
+                          onClick={() => setPendingDelete(item)}
                           title={t.deleteBtn}
+                          aria-label={t.deleteBtn}
                           className="p-1.5 rounded-lg text-[#E3010B] hover:bg-white/70 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1238,6 +1237,68 @@ export function BoardPage({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => {
+            if (!deleting) setPendingDelete(null);
+          }}
+        >
+          <div
+            className="bg-white border border-[#E2E5E9] rounded-2xl w-full max-w-md shadow-xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#FEF2F2] text-[#E3010B] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-base font-semibold text-[#14181F]">
+                  {lang === 'de'
+                    ? 'Ankündigung löschen?'
+                    : lang === 'ar'
+                    ? 'حذف الإعلان؟'
+                    : 'Duyuru silinsin mi?'}
+                </h3>
+                <p className="text-sm text-[#525B68] break-words">
+                  {pendingDelete.title}
+                </p>
+                <p className="text-xs text-[#525B68]">
+                  {t.confirmDelete}
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setPendingDelete(null)}
+                className="px-4 py-2 text-sm font-medium text-[#14181F] border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] disabled:opacity-50 cursor-pointer"
+              >
+                {t.cancelBtn}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  if (deleting) return;
+                  setDeleting(true);
+                  try {
+                    await onDeleteAnnouncement(pendingDelete.id);
+                    setPendingDelete(null);
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+                className="px-4 py-2 text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-60 cursor-pointer"
+              >
+                {deleting ? '...' : t.deleteBtn}
+              </button>
+            </div>
           </div>
         </div>
       )}

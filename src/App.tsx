@@ -475,8 +475,25 @@ export default function App() {
   // UI states
   const [isSaving, setIsSaving] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isUndoing, setIsUndoing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // Global cross-page Undo stack (Rückgängig button between Refresh and Save in TopBar)
+  const globalUndoStackRef = useRef<
+    Array<{ id: string; label: string; undo: () => Promise<void> | void }>
+  >([]);
+  const isRunningGlobalUndoRef = useRef(false);
+  const [globalUndoCount, setGlobalUndoCount] = useState(0);
+  const [globalUndoLabel, setGlobalUndoLabel] = useState<string>('');
+
+  const pushGlobalUndo = useCallback((label: string, undo: () => Promise<void> | void) => {
+    if (isRunningGlobalUndoRef.current) return;
+    const entry = { id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label, undo };
+    globalUndoStackRef.current = [...globalUndoStackRef.current.slice(-29), entry];
+    setGlobalUndoCount(globalUndoStackRef.current.length);
+    setGlobalUndoLabel(label);
+  }, []);
 
   const currentRoleRef = useRef<AppRole>(currentRole);
   const claimedAdminUidRef = useRef<string>('');
@@ -484,11 +501,17 @@ export default function App() {
   const yearsRef = useRef<number[]>(years);
   const committeesRef = useRef<CommitteeMember[]>(committees);
   const galleryPhotosRef = useRef<GalleryPhoto[]>(galleryPhotos);
+  const heroMediaRef = useRef<HomeHeroMedia | null>(heroMedia);
+  const memorialSettingsRef = useRef<MemorialSettings>(memorialSettings);
+  const memorialEntriesRef = useRef<MemorialEntry[]>(memorialEntries);
   useEffect(() => { currentRoleRef.current = currentRole; }, [currentRole]);
   useEffect(() => { layoutOrderRef.current = layoutOrder; }, [layoutOrder]);
   useEffect(() => { yearsRef.current = years; }, [years]);
   useEffect(() => { committeesRef.current = committees; }, [committees]);
   useEffect(() => { galleryPhotosRef.current = galleryPhotos; }, [galleryPhotos]);
+  useEffect(() => { heroMediaRef.current = heroMedia; }, [heroMedia]);
+  useEffect(() => { memorialSettingsRef.current = memorialSettings; }, [memorialSettings]);
+  useEffect(() => { memorialEntriesRef.current = memorialEntries; }, [memorialEntries]);
 
   const t = TRANSLATIONS[lang];
 
@@ -629,6 +652,25 @@ export default function App() {
 
   const updateLayoutOrder = useCallback(
     (patch: Partial<LayoutOrderConfig>) => {
+      const prevSnapshot = layoutOrderRef.current;
+      pushGlobalUndo(
+        lang === 'de' ? 'Seitenreihenfolge' : 'Sayfa Sıralaması',
+        async () => {
+          setLayoutOrder(prevSnapshot);
+          saveLayoutOrder(prevSnapshot);
+          if (auth.currentUser && isManagerOrAbove) {
+            await setDoc(doc(db, 'appSettings', 'layout'), {
+              tabOrder: prevSnapshot.tabOrder,
+              homeSubOrder: prevSnapshot.homeSubOrder,
+              membersSubOrder: prevSnapshot.membersSubOrder,
+              kasseSubOrder: prevSnapshot.kasseSubOrder,
+              committeeOrder: prevSnapshot.committeeOrder,
+              years: yearsRef.current,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        },
+      );
       setLayoutOrder((prev) => {
         const next = { ...prev, ...patch };
         saveLayoutOrder(next);
@@ -647,7 +689,7 @@ export default function App() {
       });
       setHasUnsavedChanges(false);
     },
-    [isManagerOrAbove],
+    [isManagerOrAbove, lang, pushGlobalUndo],
   );
 
   const handleSaveCustomPermission = useCallback(
@@ -876,9 +918,59 @@ export default function App() {
     }, 4500);
   }, []);
 
+  const handleGlobalUndo = useCallback(async () => {
+    const stack = globalUndoStackRef.current;
+    if (stack.length === 0 || isRunningGlobalUndoRef.current) return;
+    const entry = stack[stack.length - 1];
+    globalUndoStackRef.current = stack.slice(0, -1);
+    setGlobalUndoCount(globalUndoStackRef.current.length);
+    setGlobalUndoLabel(
+      globalUndoStackRef.current.length > 0
+        ? globalUndoStackRef.current[globalUndoStackRef.current.length - 1].label
+        : '',
+    );
+    isRunningGlobalUndoRef.current = true;
+    setIsUndoing(true);
+    try {
+      await entry.undo();
+      showToast(
+        lang === 'de'
+          ? `Rückgängig gemacht: ${entry.label}`
+          : lang === 'ar'
+          ? `تم التراجع عن: ${entry.label}`
+          : `Geri alındı: ${entry.label}`,
+        'info',
+      );
+    } catch (err) {
+      console.warn('Global undo failed:', err);
+      showToast(
+        lang === 'de'
+          ? 'Änderung konnte nicht rückgängig gemacht werden.'
+          : 'Son değişiklik geri alınamadı.',
+        'error',
+      );
+    } finally {
+      isRunningGlobalUndoRef.current = false;
+      setIsUndoing(false);
+    }
+  }, [lang, showToast]);
+
   const handleSaveCommittees = useCallback(
     (next: CommitteeMember[]) => {
       const prev = committeesRef.current;
+      pushGlobalUndo(
+        lang === 'de' ? 'Vorstand' : 'Yönetim Kurulu',
+        async () => {
+          const cur = committeesRef.current;
+          setCommittees(prev);
+          try {
+            localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(prev));
+          } catch {
+            // ignore
+          }
+          await syncCommitteesDiff(cur, prev);
+        },
+      );
       setCommittees(next);
       try {
         localStorage.setItem(COMMITTEES_STORAGE_KEY, JSON.stringify(next));
@@ -888,11 +980,18 @@ export default function App() {
       void syncCommitteesDiff(prev, next);
       showToast(t.savedToast);
     },
-    [showToast, syncCommitteesDiff, t.savedToast],
+    [lang, pushGlobalUndo, showToast, syncCommitteesDiff, t.savedToast],
   );
 
   const handleChangeHeroMedia = useCallback(
     (next: HomeHeroMedia | null) => {
+      const prevHero = heroMediaRef.current;
+      pushGlobalUndo(
+        lang === 'de' ? 'Startseiten-Banner' : 'Ana Sayfa Banner',
+        () => {
+          handleChangeHeroMedia(prevHero);
+        },
+      );
       localHeroDirtyUntilRef.current = Date.now() + 2500;
       setHeroMedia(next);
       try {
@@ -937,12 +1036,18 @@ export default function App() {
       }
       if (!next) showToast(t.deletedToast, 'info');
     },
-    [isManagerOrAbove, showToast, t.deletedToast],
+    [isManagerOrAbove, lang, pushGlobalUndo, showToast, t.deletedToast],
   );
 
   const handleSaveGalleryPhotos = useCallback(
     (next: GalleryPhoto[]) => {
       const prev = galleryPhotosRef.current;
+      pushGlobalUndo(
+        lang === 'de' ? 'Bildergalerie' : 'Resim Galerisi',
+        () => {
+          handleSaveGalleryPhotos(prev);
+        },
+      );
       setGalleryPhotos(next);
       try {
         localStorage.setItem(GALLERY_STORAGE_KEY, JSON.stringify(next));
@@ -977,11 +1082,12 @@ export default function App() {
       }
       showToast(t.savedToast);
     },
-    [isManagerOrAbove, showToast, t.savedToast],
+    [isManagerOrAbove, lang, pushGlobalUndo, showToast, t.savedToast],
   );
 
   const handleSaveMemorialSettings = useCallback(
     async (next: MemorialSettings) => {
+      const prevSettings = memorialSettingsRef.current;
       const sanitized: MemorialSettings = {
         title: (next.title || DEFAULT_MEMORIAL_SETTINGS.title).trim().slice(0, 160),
         subtitle: (next.subtitle || '').trim().slice(0, 400),
@@ -1003,9 +1109,12 @@ export default function App() {
           handleFirestoreError(err, OperationType.WRITE, 'appSettings/memorial');
         }
       }
+      pushGlobalUndo('Ahde Vefa', async () => {
+        await handleSaveMemorialSettings(prevSettings);
+      });
       showToast(t.savedToast);
     },
-    [isManagerOrAbove, showToast, t.savedToast],
+    [isManagerOrAbove, pushGlobalUndo, showToast, t.savedToast],
   );
 
   const handleSaveMemorialEntry = useCallback(
@@ -1035,6 +1144,7 @@ export default function App() {
       };
       if (!sanitized.fullName) return;
 
+      const prevEntry = memorialEntriesRef.current.find((item) => item.id === safeId);
       setMemorialEntries((prev) => {
         const exists = prev.some((item) => item.id === sanitized.id);
         const next = exists
@@ -1068,13 +1178,25 @@ export default function App() {
           handleFirestoreError(err, OperationType.WRITE, `memorials/${safeId}`);
         }
       }
+      pushGlobalUndo(
+        `Ahde Vefa: ${sanitized.fullName}`,
+        async () => {
+          if (prevEntry) {
+            await handleSaveMemorialEntry(prevEntry);
+          } else {
+            await handleDeleteMemorialEntry(safeId);
+          }
+        },
+      );
       showToast(t.savedToast);
     },
-    [isManagerOrAbove, showToast, t.savedToast],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isManagerOrAbove, pushGlobalUndo, showToast, t.savedToast],
   );
 
   const handleReorderMemorialEntries = useCallback(
     async (nextList: MemorialEntry[]) => {
+      const prevOrder = [...memorialEntriesRef.current];
       const reindexed = nextList.map((item, idx) => ({
         ...item,
         sortIndex: Math.min(500, Math.max(0, idx)),
@@ -1101,14 +1223,18 @@ export default function App() {
           handleFirestoreError(err, OperationType.WRITE, 'memorials');
         }
       }
+      pushGlobalUndo('Ahde Vefa Sıralama', async () => {
+        await handleReorderMemorialEntries(prevOrder);
+      });
       showToast(t.savedToast);
     },
-    [isManagerOrAbove, showToast, t.savedToast],
+    [isManagerOrAbove, pushGlobalUndo, showToast, t.savedToast],
   );
 
   const handleDeleteMemorialEntry = useCallback(
     async (id: string) => {
       const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      const removed = memorialEntriesRef.current.find((item) => item.id === id || item.id === safeId);
       setMemorialEntries((prev) => {
         const next = prev.filter((item) => item.id !== id && item.id !== safeId);
         try {
@@ -1127,9 +1253,14 @@ export default function App() {
           handleFirestoreError(err, OperationType.DELETE, `memorials/${safeId}`);
         }
       }
+      if (removed) {
+        pushGlobalUndo(`Ahde Vefa: ${removed.fullName}`, async () => {
+          await handleSaveMemorialEntry(removed);
+        });
+      }
       showToast(t.deletedToast);
     },
-    [isManagerOrAbove, showToast, t.deletedToast],
+    [handleSaveMemorialEntry, isManagerOrAbove, pushGlobalUndo, showToast, t.deletedToast],
   );
 
   // Language + RTL wiring
@@ -2322,11 +2453,24 @@ export default function App() {
   );
 
   const pushThemeHistory = () => {
+    const prevTheme = themeMapRef.current;
+    const prevElements = elementThemeMapRef.current;
     themeHistoryRef.current = [
       ...themeHistoryRef.current.slice(-29),
-      { theme: themeMapRef.current, elements: elementThemeMapRef.current },
+      { theme: prevTheme, elements: prevElements },
     ];
     setThemeUndoCount(themeHistoryRef.current.length);
+    pushGlobalUndo(
+      lang === 'de' ? 'Farbänderung' : 'Renk Değişikliği',
+      () => {
+        setThemeMap(prevTheme);
+        saveLocalTheme(prevTheme);
+        scheduleThemeCloudSync(prevTheme);
+        setElementThemeMap(prevElements);
+        saveLocalElementTheme(prevElements);
+        scheduleElementThemeCloudSync(prevElements);
+      },
+    );
   };
 
   const handleChangeThemeArea = (
@@ -3607,8 +3751,15 @@ export default function App() {
       updatedAt: serverTimestamp(),
     };
     try {
+      const prevPublic = publicConfig;
       await setDoc(doc(db, 'publicConfig', 'main'), payload);
       setPublicConfig({ ...cfg });
+      pushGlobalUndo(
+        lang === 'de' ? 'Vereinsdaten' : 'Dernek Bilgileri',
+        async () => {
+          await handleSavePublicConfig(prevPublic);
+        },
+      );
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
     } catch (err) {
@@ -3634,8 +3785,15 @@ export default function App() {
       updatedAt: serverTimestamp(),
     };
     try {
+      const prevPrivate = privateConfig;
       await setDoc(doc(db, 'privateConfig', 'tax'), payload);
       setPrivateConfig({ ...cfg });
+      pushGlobalUndo(
+        lang === 'de' ? 'Steuerdaten' : 'Vergi Bilgileri',
+        async () => {
+          await handleSavePrivateConfig(prevPrivate);
+        },
+      );
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
     } catch (err) {
@@ -3668,6 +3826,7 @@ export default function App() {
       updatedAt: serverTimestamp(),
     };
     try {
+      const prevAnn = editId ? announcements.find((a) => a.id === editId) : undefined;
       if (editId && !editId.startsWith('sample_')) {
         await updateDoc(doc(db, 'announcements', editId), baseFields);
       } else {
@@ -3677,6 +3836,31 @@ export default function App() {
           createdAt: serverTimestamp(),
         });
       }
+      pushGlobalUndo(
+        editId
+          ? `${lang === 'de' ? 'Ankündigung' : 'Duyuru'}: ${data.title}`
+          : `${lang === 'de' ? 'Neue Ankündigung' : 'Yeni Duyuru'}: ${data.title}`,
+        async () => {
+          if (prevAnn) {
+            await handleSaveAnnouncement(
+              {
+                title: prevAnn.title,
+                body: prevAnn.body,
+                titleDe: prevAnn.titleDe || '',
+                bodyDe: prevAnn.bodyDe || '',
+                priority: prevAnn.priority,
+                category: prevAnn.category,
+                date: prevAnn.date,
+                pinned: prevAnn.pinned,
+                authorName: prevAnn.authorName || '',
+              },
+              prevAnn.id,
+            );
+          } else {
+            await handleDeleteAnnouncement(id);
+          }
+        },
+      );
       setHasUnsavedChanges(true);
       recordRevision(
         editId ? 'Duyuru Güncellendi' : 'Duyuru Eklendi',
@@ -3747,12 +3931,40 @@ export default function App() {
 
   const handleDeleteAnnouncement = async (id: string) => {
     if (!user || !isManagerOrAbove) return;
+    const removed = announcements.find((a) => a.id === id);
     try {
       if (!id.startsWith('sample_')) {
         hasCloudAnnouncementsRef.current = true;
         await deleteDoc(doc(db, 'announcements', id));
       }
       setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      if (removed) {
+        pushGlobalUndo(
+          `${lang === 'de' ? 'Ankündigung gelöscht' : 'Duyuru silindi'}: ${removed.title}`,
+          async () => {
+            await setDoc(doc(db, 'announcements', removed.id), {
+              title: removed.title,
+              body: removed.body,
+              titleDe: removed.titleDe || '',
+              bodyDe: removed.bodyDe || '',
+              priority:
+                removed.priority === 'red' || removed.priority === 'yellow' || removed.priority === 'white'
+                  ? removed.priority
+                  : 'white',
+              category: removed.category,
+              date: removed.date,
+              pinned: removed.pinned,
+              authorName: removed.authorName || '',
+              createdBy: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setAnnouncements((prev) =>
+              prev.some((a) => a.id === removed.id) ? prev : [removed, ...prev],
+            );
+          },
+        );
+      }
       setHasUnsavedChanges(true);
       showToast(t.deletedToast, 'info');
     } catch (err) {
@@ -3763,10 +3975,20 @@ export default function App() {
   const handleTogglePin = async (item: Announcement) => {
     if (!user || !isManagerOrAbove || item.id.startsWith('sample_')) return;
     try {
+      const nextPinned = !item.pinned;
       await updateDoc(doc(db, 'announcements', item.id), {
-        pinned: !item.pinned,
+        pinned: nextPinned,
         updatedAt: serverTimestamp(),
       });
+      pushGlobalUndo(
+        `${lang === 'de' ? 'Anpinnen' : 'Sabitleme'}: ${item.title}`,
+        async () => {
+          await updateDoc(doc(db, 'announcements', item.id), {
+            pinned: !nextPinned,
+            updatedAt: serverTimestamp(),
+          });
+        },
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `announcements/${item.id}`);
     }
@@ -3793,6 +4015,7 @@ export default function App() {
       updatedAt: serverTimestamp(),
     };
     try {
+      const prevEvt = editId ? events.find((e) => e.id === editId) : undefined;
       if (editId && !editId.startsWith('sample_')) {
         await updateDoc(doc(db, 'events', editId), baseFields);
       } else {
@@ -3802,6 +4025,27 @@ export default function App() {
           createdAt: serverTimestamp(),
         });
       }
+      pushGlobalUndo(
+        `${lang === 'de' ? 'Veranstaltung' : 'Etkinlik'}: ${data.title}`,
+        async () => {
+          if (prevEvt) {
+            await handleSaveEvent(
+              {
+                title: prevEvt.title,
+                category: prevEvt.category,
+                date: prevEvt.date,
+                time: prevEvt.time || '',
+                location: prevEvt.location || '',
+                description: prevEvt.description || '',
+                reminders: prevEvt.reminders,
+              },
+              prevEvt.id,
+            );
+          } else {
+            await handleDeleteEvent(id);
+          }
+        },
+      );
       setHasUnsavedChanges(true);
       showToast(t.savedToast);
     } catch (err) {
@@ -3811,12 +4055,35 @@ export default function App() {
 
   const handleDeleteEvent = async (id: string) => {
     if (!user || !isManagerOrAbove) return;
+    const removed = events.find((e) => e.id === id);
     try {
       if (!id.startsWith('sample_')) {
         hasCloudEventsRef.current = true;
         await deleteDoc(doc(db, 'events', id));
       }
       setEvents((prev) => prev.filter((e) => e.id !== id));
+      if (removed) {
+        pushGlobalUndo(
+          `${lang === 'de' ? 'Veranstaltung gelöscht' : 'Etkinlik silindi'}: ${removed.title}`,
+          async () => {
+            await setDoc(doc(db, 'events', removed.id), {
+              title: removed.title,
+              category: removed.category,
+              date: removed.date,
+              time: removed.time || '',
+              location: removed.location || '',
+              description: removed.description || '',
+              reminders: Array.isArray(removed.reminders) ? removed.reminders : [],
+              createdBy: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setEvents((prev) =>
+              prev.some((e) => e.id === removed.id) ? prev : [...prev, removed],
+            );
+          },
+        );
+      }
       showToast(t.deletedToast, 'info');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `events/${id}`);
@@ -4086,6 +4353,8 @@ export default function App() {
       );
       return;
     }
+    const removedMember = members.find((m) => m.id === id);
+    const removedPhoto = memberPhotos[id];
     try {
       await deleteDoc(doc(db, 'members', id));
       try {
@@ -4113,6 +4382,42 @@ export default function App() {
         delete copy[id];
         return copy;
       });
+      if (removedMember) {
+        pushGlobalUndo(
+          `${lang === 'de' ? 'Mitglied gelöscht' : 'Üye silindi'}: ${removedMember.fullName}`,
+          async () => {
+            await setDoc(doc(db, 'members', removedMember.id), {
+              memberNo: removedMember.memberNo || '',
+              fullName: removedMember.fullName,
+              sortKey: removedMember.sortKey,
+              phone: removedMember.phone || '',
+              address: removedMember.address || '',
+              birthDate: removedMember.birthDate || '',
+              email: removedMember.email || '',
+              joinDate: removedMember.joinDate || '',
+              status: removedMember.status,
+              monthlyFee: removedMember.monthlyFee,
+              paymentMethod: removedMember.paymentMethod,
+              biography: removedMember.biography || '',
+              hasPhoto: Boolean(removedPhoto),
+              createdBy: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            if (removedPhoto) {
+              await setDoc(doc(db, 'memberPhotos', removedMember.id), {
+                memberId: removedMember.id,
+                dataUrl: removedPhoto,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+              setMemberPhotos((prev) => ({ ...prev, [removedMember.id]: removedPhoto }));
+            }
+            setMembers((prev) =>
+              prev.some((m) => m.id === removedMember.id) ? prev : [...prev, removedMember],
+            );
+          },
+        );
+      }
       setHasUnsavedChanges(true);
       showToast(t.deletedToast, 'info');
     } catch (err) {
@@ -4190,6 +4495,23 @@ export default function App() {
           months: nextMonths,
         },
       }));
+      const prevMonthVal = Boolean(existingPay?.months?.[month]);
+      pushGlobalUndo(
+        `${lang === 'de' ? 'Beitrag' : 'Aidat'}: ${member.fullName} (${month})`,
+        async () => {
+          const revertMonths = { ...(existingPay?.months || {}), [month]: prevMonthVal };
+          await setDoc(doc(db, 'memberPayments', payId), {
+            memberId: member.id,
+            year: targetYear,
+            months: revertMonths,
+            updatedAt: serverTimestamp(),
+          });
+          setYearPayments((prev) => ({
+            ...prev,
+            [member.id]: { id: payId, memberId: member.id, year: targetYear, months: revertMonths },
+          }));
+        },
+      );
       setHasUnsavedChanges(true);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `memberPayments/${payId}`);
@@ -4198,6 +4520,7 @@ export default function App() {
 
   const handleTogglePaymentMethod = async (member: Member, method: PaymentMethod) => {
     if (!user || (!isManagerOrAbove && !isTreasurerOrAbove) || member.paymentMethod === method) return;
+    const prevMethod = member.paymentMethod;
     try {
       await updateDoc(doc(db, 'members', member.id), {
         paymentMethod: method,
@@ -4205,6 +4528,12 @@ export default function App() {
       });
       setMembers((prev) =>
         prev.map((m) => (m.id === member.id ? { ...m, paymentMethod: method } : m)),
+      );
+      pushGlobalUndo(
+        `${lang === 'de' ? 'Zahlungsart' : 'Ödeme Şekli'}: ${member.fullName}`,
+        async () => {
+          await handleTogglePaymentMethod({ ...member, paymentMethod: method }, prevMethod);
+        },
       );
       setHasUnsavedChanges(true);
     } catch (err) {
@@ -4238,6 +4567,13 @@ export default function App() {
         updatedAt: serverTimestamp(),
       });
       setHasUnsavedChanges(true);
+      pushGlobalUndo(
+        `${lang === 'de' ? 'Buchung' : 'Kayıt'}: ${data.description || data.amount}`,
+        async () => {
+          await deleteDoc(doc(db, 'transactions', id));
+          setTransactions((prev) => prev.filter((x) => x.id !== id));
+        },
+      );
       showToast(t.savedToast);
       return {
         ...data,
@@ -4263,6 +4599,30 @@ export default function App() {
       }
       setTransactions((prev) => prev.filter((x) => x.id !== tx.id));
       setReceipts((prev) => prev.filter((r) => r.transactionId !== tx.id));
+      pushGlobalUndo(
+        `${lang === 'de' ? 'Buchung gelöscht' : 'Kayıt silindi'}: ${tx.description || tx.amount}`,
+        async () => {
+          await setDoc(doc(db, 'transactions', tx.id), {
+            type: tx.type,
+            category: tx.category,
+            date: tx.date,
+            year: tx.year,
+            month: tx.month,
+            amount: tx.amount,
+            paymentMethod: tx.paymentMethod,
+            description: tx.description || '',
+            personName: tx.personName || '',
+            memberId: tx.memberId || '',
+            notes: tx.notes || '',
+            receiptNo: tx.receiptNo || '',
+            accountCode: tx.accountCode || '',
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setTransactions((prev) => (prev.some((x) => x.id === tx.id) ? prev : [tx, ...prev]));
+        },
+      );
       setHasUnsavedChanges(true);
       showToast(t.deletedToast, 'info');
     } catch (err) {
@@ -4348,6 +4708,25 @@ export default function App() {
       setSubTabColors((prev) => {
         subTabColorHistoryRef.current = [...subTabColorHistoryRef.current.slice(-29), prev];
         setSubTabColorUndoCount(subTabColorHistoryRef.current.length);
+        const prevSnapshot = prev;
+        pushGlobalUndo(
+          lang === 'de' ? 'Registerkartenfarbe' : 'Alt Sekme Rengi',
+          () => {
+            localSubTabColorsDirtyUntilRef.current = Date.now() + 2500;
+            setSubTabColors(prevSnapshot);
+            try {
+              localStorage.setItem('ditib_subtab_colors_v1', JSON.stringify(prevSnapshot));
+            } catch {
+              // ignore
+            }
+            if (auth.currentUser && isSuperAdmin) {
+              void setDoc(doc(db, 'themeConfig', 'subtabs'), {
+                pages: prevSnapshot,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
+          },
+        );
         const next = { ...prev };
         if (color) next[key] = color;
         else delete next[key];
@@ -4367,7 +4746,7 @@ export default function App() {
         return next;
       });
     },
-    [isSuperAdmin],
+    [isSuperAdmin, lang, pushGlobalUndo],
   );
 
   const handleUndoSubTabColor = useCallback(() => {
@@ -5119,6 +5498,12 @@ export default function App() {
           void handleRefreshAll();
         }}
         isRefreshing={isRefreshing}
+        onUndo={() => {
+          void handleGlobalUndo();
+        }}
+        canUndo={globalUndoCount > 0}
+        isUndoing={isUndoing}
+        undoLabel={globalUndoLabel}
         onOpenPalette={togglePalettePickMode}
         palettePickMode={palettePickMode}
         canEditColors={isSuperAdmin}
