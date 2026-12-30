@@ -60,7 +60,7 @@ const MEMBERS_SUB_LABELS: Record<MembersSubTab, Record<Language, string>> = {
 
 const KASSE_SUB_LABELS: Record<KasseSubTab, Record<Language, string>> = {
   all: { tr: 'Genel Özet', de: 'Übersicht', ar: 'ملخص عام' },
-  tea_house: { tr: 'Çay Ocağı', de: 'Teehaus', ar: 'المقهى' },
+  tea_house: { tr: 'Çay Ocağı', de: 'Teestube', ar: 'المقهى' },
   contribution_bank: { tr: 'Banka Aidatı', de: 'Beitrag Überweisung', ar: 'اشتراك بنكي' },
   contribution_cash: { tr: 'Elden Aidat', de: 'Beitrag Bar', ar: 'اشتراك نقدي' },
   donation: { tr: 'Bağış', de: 'Spende', ar: 'التبرعات' },

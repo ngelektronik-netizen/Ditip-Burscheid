@@ -4479,7 +4479,7 @@ export default function App() {
     };
     const ledgerSubLabels: Record<string, string> = {
       all: lang === 'de' ? 'Gesamtübersicht' : lang === 'ar' ? 'الملخص العام' : 'Genel Özet',
-      tea_house: lang === 'de' ? 'Teehaus' : lang === 'ar' ? 'المقهى' : 'Çay Ocağı',
+      tea_house: lang === 'de' ? 'Teestube' : lang === 'ar' ? 'المقهى' : 'Çay Ocağı',
       contribution_bank: lang === 'de' ? 'Bankbeitrag' : lang === 'ar' ? 'اشتراك بنكي' : 'Banka Aidatı',
       contribution_cash: lang === 'de' ? 'Barbeitrag' : lang === 'ar' ? 'اشتراك نقدي' : 'Elden Aidat',
       donation: lang === 'de' ? 'Spenden' : lang === 'ar' ? 'التبرعات' : 'Bağış',
@@ -4959,7 +4959,7 @@ export default function App() {
               onChangeYear={setYear}
               onAddYear={handleAddYear}
               members={members}
-              yearPayments={ledgerScope === 'finanz' ? yearPayments : {}}
+              yearPayments={yearPayments}
               transactions={scopedTransactions}
               receipts={scopedReceipts}
               publicConfig={publicConfig}

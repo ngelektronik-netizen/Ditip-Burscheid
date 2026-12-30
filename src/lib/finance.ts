@@ -67,11 +67,11 @@ export function getTxLedgerScope(tx: CashTransaction): LedgerScope | null {
 
 /**
  * Determines whether a transaction belongs in Finanzamt / Steuererklärung & Vergi/PDF:
- * - Çay Ocağı / Teehaus entries (`tea_house`, `canteen_expense`) -> ALWAYS EXCLUDED.
+ * - Çay Ocağı / Teestube entries (`tea_house`, `canteen_expense`) -> ALWAYS EXCLUDED.
  * - Any entry created in the `Kasse` page (tagged `[KASSE]`) -> ALWAYS EXCLUDED.
  * - Any auto-included member dues entry from `Üye Aidat Takibi` -> INCLUDED.
- * - Any non-Teehaus entry created in the `Finanz` page (tagged `[FINANZ]`) -> INCLUDED.
- * - Legacy untagged non-Teehaus entries -> INCLUDED.
+ * - Any non-Teestube entry created in the `Finanz` page (tagged `[FINANZ]`) -> INCLUDED.
+ * - Legacy untagged non-Teestube entries -> INCLUDED.
  */
 export function isIncludedInFinanzamt(tx: CashTransaction): boolean {
   if (tx.category === 'tea_house' || tx.category === 'canteen_expense') return false;
@@ -82,16 +82,28 @@ export function isIncludedInFinanzamt(tx: CashTransaction): boolean {
 }
 
 /**
- * Strictly partitions transactions between `Kasse` and `Finanz` so the two pages
- * are 100% independent with zero shared entries:
- * - Tagged `[KASSE]` -> ONLY `kasse`.
- * - Tagged `[FINANZ]` -> ONLY `finanz`.
- * - Auto-generated member dues (`auto_dues_...`) -> ONLY `finanz`.
- * - Legacy untagged entries -> `tea_house` / `canteen_expense` to `kasse`,
- *   everything else to `finanz`.
+ * Contribution (Überweisung / Bar) and donation (Spende) income entries are
+ * mirrored into `Kasse` (Çay Ocağı / Teestube) so both pages display identical
+ * contribution and donation records without duplicating Firestore documents.
+ */
+export function isMirroredContributionOrDonation(tx: CashTransaction): boolean {
+  return (
+    tx.type === 'income' &&
+    (tx.category === 'contribution_bank' ||
+      tx.category === 'contribution_cash' ||
+      tx.category === 'donation')
+  );
+}
+
+/**
+ * Partitions transactions between `Kasse` and `Finanz`:
+ * - `finanz`: `[FINANZ]` entries, auto-generated member dues, and legacy untagged non-tea-house entries.
+ * - `kasse`: `[KASSE]` entries, legacy untagged `tea_house` / `canteen_expense` entries,
+ *   plus mirrored `contribution_bank`, `contribution_cash`, and `donation` incomes.
  */
 export function belongsToLedgerScope(tx: CashTransaction, scope: LedgerScope): boolean {
-  if (isSyntheticDuesTx(tx)) return scope === 'finanz';
+  if (isSyntheticDuesTx(tx)) return true;
+  if (scope === 'kasse' && isMirroredContributionOrDonation(tx)) return true;
   const txScope = getTxLedgerScope(tx);
   if (txScope === 'kasse') return scope === 'kasse';
   if (txScope === 'finanz') return scope === 'finanz';

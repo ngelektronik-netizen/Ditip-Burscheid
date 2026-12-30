@@ -134,7 +134,7 @@ const SUB_TAB_LABELS: Record<Language, Record<KasseSubTab, string>> = {
   },
   de: {
     all: 'Übersicht',
-    tea_house: 'Teehaus',
+    tea_house: 'Teestube',
     contribution_bank: 'Beitrag Überweisung',
     contribution_cash: 'Beitrag Bar',
     donation: 'Spende',
@@ -313,10 +313,10 @@ export function KassePage({
       buildUnifiedYearTransactions(
         year,
         scopedTransactions,
-        isFinanz ? members : [],
-        isFinanz ? yearPayments : {},
+        members,
+        yearPayments,
       ),
-    [year, scopedTransactions, isFinanz, members, yearPayments],
+    [year, scopedTransactions, members, yearPayments],
   );
 
   const periodTxs = useMemo(() => {
@@ -1123,7 +1123,7 @@ export function KassePage({
                     {
                       mode: 'tea_house',
                       tr: isFinanz ? 'Bar Einkomme (Giriş / Çıkış)' : 'Çay Ocağı (Giriş / Çıkış)',
-                      de: isFinanz ? 'Bar Einkomme Liste' : 'Teehaus-Liste',
+                      de: isFinanz ? 'Bar Einkomme Liste' : 'Teestube-Liste',
                     },
                     { mode: 'donations', tr: 'Tüm Bağışlar Listesi', de: 'Spendenliste (Alle)' },
                     { mode: 'balance', tr: 'Genel Bilanço', de: 'Gesamtbilanz' },
@@ -1977,7 +1977,7 @@ export function KassePage({
                     {isFinanz
                       ? 'Bar Einkomme Seçeneği / Option'
                       : lang === 'de'
-                      ? 'Teehaus-Artikel / Option wählen'
+                      ? 'Teestube-Artikel / Option wählen'
                       : 'Çay Ocağı Seçeneği'}
                   </label>
                   <div className="flex flex-wrap gap-1.5">

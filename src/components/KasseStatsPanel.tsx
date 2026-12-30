@@ -34,7 +34,7 @@ const SERIES_META: Record<
   },
   tea_house: {
     color: '#D97706',
-    label: { tr: 'Çay Ocağı (Net)', de: 'Teehaus (Netto)', ar: 'المقهى' },
+    label: { tr: 'Çay Ocağı (Net)', de: 'Teestube (Netto)', ar: 'المقهى' },
   },
   contribution_cash: {
     color: '#15803D',

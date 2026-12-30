@@ -177,13 +177,13 @@ async function addPdfLetterhead(
 }
 
 const DE_CATEGORY_LABELS: Record<string, string> = {
-  tea_house: 'Teehaus / Cay Ocagi',
+  tea_house: 'Teestube / Cay Ocagi',
   contribution_cash: 'Mitgliedsbeitrag (Bar)',
   contribution_bank: 'Mitgliedsbeitrag (Bank)',
   donation: 'Spende',
   kermes_sales: 'Verkauf & Kermes',
   other_income: 'Sonstige Einnahmen',
-  canteen_expense: 'Kantine / Teehaus',
+  canteen_expense: 'Kantine / Teestube',
   building_expense: 'Gebaeude & Betrieb',
   staff_expense: 'Personal / Imam',
   admin_expense: 'Buero & Steuerberater',
@@ -1470,7 +1470,7 @@ export async function generateKasseCustomPdf(
   const totalOut = sorted.filter((t) => t.type === 'expense').reduce((s, x) => s + x.amount, 0);
 
   const meta: Record<KasseCustomPdfMode, { title: string; file: string }> = {
-    tea_house: { title: `Teehaus / Cay Ocagi Liste · ${year}`, file: 'Cay-Ocagi' },
+    tea_house: { title: `Teestube / Cay Ocagi Liste · ${year}`, file: 'Cay-Ocagi' },
     donations: { title: `Spendenliste (Bagislar) · ${year}`, file: 'Bagislar' },
     balance: { title: `Gesamtbilanz (Genel Bilanco) · ${year}`, file: 'Genel-Bilanco' },
   };
