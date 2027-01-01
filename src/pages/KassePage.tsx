@@ -76,6 +76,19 @@ interface KassePageProps {
     imageDataUrl: string,
     fileName: string,
   ) => Promise<void>;
+  onSaveCertificateReceipt?: (payload: {
+    memberId: string;
+    memberNo?: string;
+    memberName: string;
+    certKind: 'beitrag' | 'spende' | 'sachspende' | 'alle';
+    year: number;
+    issueDate: string;
+    amount: number;
+    pdfDataUrl: string;
+    fileName: string;
+  }) => Promise<boolean>;
+  onDeleteReceipt?: (receipt: ReceiptRecord) => Promise<void>;
+  canManageReceipts?: boolean;
   subTabOrder?: KasseSubTab[];
   yearPayments?: Record<string, MemberYearPayment>;
   initialSubTab?: KasseSubTab;
@@ -171,6 +184,9 @@ export function KassePage({
   onAddTransaction,
   onDeleteTransaction,
   onSaveReceipt,
+  onSaveCertificateReceipt,
+  onDeleteReceipt,
+  canManageReceipts = false,
   subTabOrder,
   yearPayments = {},
   initialSubTab,
@@ -1537,6 +1553,9 @@ export function KassePage({
           privateConfig={privateConfig}
           preselectedMemberId={preselectedMemberId}
           currentUserKey={currentUserKey}
+          onSaveCertificateReceipt={onSaveCertificateReceipt}
+          onDeleteReceipt={onDeleteReceipt}
+          canManageReceipts={canManageReceipts}
         />
       )}
 

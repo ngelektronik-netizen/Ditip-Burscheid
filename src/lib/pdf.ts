@@ -71,15 +71,17 @@ async function tintImageToRed(dataUrl: string): Promise<string> {
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
+        const maxDim = 340;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
         const canvas = document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           resolve(dataUrl);
           return;
         }
-        ctx.drawImage(img, 0, 0);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const data = imageData.data;
         for (let i = 0; i < data.length; i += 4) {
@@ -754,8 +756,8 @@ export interface BeitragCertificateOptions {
   amount: number;
   salutation: 'Herr / Frau' | 'Herr' | 'Frau';
   issueDate: string; // YYYY-MM-DD
-  chairmanName: string;
-  chairmanTitle: string;
+  chairmanName?: string;
+  chairmanTitle?: string;
   treasurerName?: string;
   includeStamp: boolean;
   includeSignature?: boolean;
@@ -765,18 +767,52 @@ export interface BeitragCertificateOptions {
   sachspendeDescription?: string;
   itemizedLines?: Array<{ date: string; label: string; amount: number }>;
   privateConfig?: PrivateConfig | null;
+  download?: boolean;
+}
+
+export interface GeneratedCertificatePdfResult {
+  blob: Blob;
+  dataUrl: string;
+  fileName: string;
+}
+
+async function shrinkSignatureForPdf(dataUrl: string): Promise<string> {
+  if (dataUrl.length <= 120000) return dataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxW = 480;
+        const maxH = 220;
+        const scale = Math.min(1, maxW / Math.max(img.width, 1), maxH / Math.max(img.height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
 }
 
 export async function generateBeitragCertificatePdf(
   opts: BeitragCertificateOptions,
   publicConfig: PublicConfig,
-): Promise<void> {
+): Promise<GeneratedCertificatePdfResult> {
   const {
     member,
     year,
     amount,
     issueDate,
-    chairmanName,
     treasurerName,
     includeStamp,
     includeSignature = true,
@@ -786,6 +822,7 @@ export async function generateBeitragCertificatePdf(
     sachspendeDescription,
     itemizedLines = [],
     privateConfig,
+    download = true,
   } = opts;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -991,9 +1028,8 @@ export async function generateBeitragCertificatePdf(
   );
   curY += 16;
 
-  // Signature block: Ort/Datum left, Burscheid'den + date centered above centered stamp & Muhasip
-  const sigLineW = 72;
-  const leftLineX = marginX;
+  // Signature block: Ort/Datum left, only i.V. Name & stamp right (no Vorstandsvorsitzender signature)
+  const sigLineW = 76;
   const rightLineX = pageW - marginX - sigLineW;
   const rightCenterX = rightLineX + sigLineW / 2;
 
@@ -1009,21 +1045,7 @@ export async function generateBeitragCertificatePdf(
 
   doc.setDrawColor(20, 24, 31);
   doc.setLineWidth(0.35);
-  doc.line(leftLineX, lineY, leftLineX + sigLineW, lineY);
   doc.line(rightLineX, lineY, rightLineX + sigLineW, lineY);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(
-    pdfSafe(chairmanName || privateConfig?.vorsitzenderName || 'Yasar Akbas'),
-    leftLineX + sigLineW / 2,
-    lineY + 5,
-    { align: 'center' },
-  );
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(82, 91, 104);
-  doc.text('Vorstandsvorsitzender', leftLineX + sigLineW / 2, lineY + 9.5, { align: 'center' });
 
   if (stampImg) {
     const stampW = 31;
@@ -1033,15 +1055,16 @@ export async function generateBeitragCertificatePdf(
 
   if (includeSignature && signatureDataUrl) {
     try {
-      const sigProps = doc.getImageProperties(signatureDataUrl);
-      const maxSigW = 48;
-      const maxSigH = 16;
+      const compactSig = await shrinkSignatureForPdf(signatureDataUrl);
+      const sigProps = doc.getImageProperties(compactSig);
+      const maxSigW = 54;
+      const maxSigH = 18;
       const ratio = Math.min(maxSigW / sigProps.width, maxSigH / sigProps.height);
       const sw = sigProps.width * ratio;
       const sh = sigProps.height * ratio;
       doc.addImage(
-        signatureDataUrl,
-        sigDataUrlFormat(signatureDataUrl),
+        compactSig,
+        sigDataUrlFormat(compactSig),
         rightCenterX - sw / 2,
         lineY - sh - 1,
         sw,
@@ -1084,7 +1107,13 @@ export async function generateBeitragCertificatePdf(
   doc.text(hLines, marginX, hintY + 4);
 
   const safeFile = member.fullName.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  doc.save(`Zuwendungsbestaetigung-${certKind}-${safeFile}-${year}.pdf`);
+  const fileName = `Zuwendungsbestaetigung-${certKind}-${safeFile}-${year}.pdf`;
+  const blob = doc.output('blob');
+  const dataUrl = doc.output('datauristring');
+  if (download) {
+    triggerFileDownload(blob, fileName);
+  }
+  return { blob, dataUrl, fileName };
 }
 
 function sigDataUrlFormat(url: string): 'PNG' | 'JPEG' {

@@ -4692,6 +4692,115 @@ export default function App() {
     }
   };
 
+  const handleSaveCertificateReceipt = async (payload: {
+    memberId: string;
+    memberNo?: string;
+    memberName: string;
+    certKind: 'beitrag' | 'spende' | 'sachspende' | 'alle';
+    year: number;
+    issueDate: string;
+    amount: number;
+    pdfDataUrl: string;
+    fileName: string;
+  }): Promise<boolean> => {
+    if (!user || !isTreasurerOrAbove) {
+      showToast(
+        lang === 'de'
+          ? 'Keine Berechtigung zum Speichern.'
+          : 'Kaydetme yetkiniz yok.',
+        'error',
+      );
+      return false;
+    }
+    if (!payload.pdfDataUrl || payload.pdfDataUrl.length < 10) return false;
+    if (payload.pdfDataUrl.length > 445000) {
+      showToast(
+        lang === 'de'
+          ? 'PDF-Datei ist zu groß zum Speichern (bitte Signatur verkleinern).'
+          : 'PDF dosyası kayıt için çok büyük (lütfen imzayı küçültün).',
+        'error',
+      );
+      return false;
+    }
+
+    const safeMemberId = payload.memberId.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'member';
+    const txId = `cert_${safeMemberId}_${payload.year}_${payload.certKind}`.slice(0, 120);
+    const kindLabel =
+      payload.certKind === 'beitrag'
+        ? 'Beitrag'
+        : payload.certKind === 'spende'
+        ? 'Spende'
+        : payload.certKind === 'sachspende'
+        ? 'Sachspende'
+        : 'Alle';
+    const existingCert = receipts.find((r) => r.transactionId === txId);
+    const receiptId = existingCert?.id || makeSafeId('cert');
+    const receiptNo = `ZB-${payload.year}-${(payload.memberNo || safeMemberId.slice(0, 6)).replace(/[^a-zA-Z0-9_-]+/g, '')}`.slice(0, 60);
+    const description = `${payload.memberName.trim()} | ${kindLabel}`.slice(0, 240);
+    const fileName = payload.fileName.slice(0, 180);
+    const category = `cert_${payload.certKind}`.slice(0, 60);
+    const cleanAmount = Math.max(0, Math.min(1000000, Number(payload.amount) || 0));
+
+    try {
+      if (existingCert) {
+        await updateDoc(doc(db, 'receipts', receiptId), {
+          receiptNo,
+          date: payload.issueDate,
+          year: payload.year,
+          category,
+          amount: cleanAmount,
+          description,
+          imageDataUrl: payload.pdfDataUrl,
+          fileName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'receipts', receiptId), {
+          transactionId: txId,
+          receiptNo,
+          date: payload.issueDate,
+          year: payload.year,
+          category,
+          amount: cleanAmount,
+          description,
+          imageDataUrl: payload.pdfDataUrl,
+          fileName,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setHasUnsavedChanges(true);
+      showToast(
+        lang === 'de'
+          ? `Bescheinigung in Belege gespeichert (${payload.memberName})`
+          : `Belge Belege bölümüne kaydedildi (${payload.memberName})`,
+      );
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `receipts/${receiptId}`);
+      return false;
+    }
+  };
+
+  const handleDeleteReceipt = async (receipt: ReceiptRecord): Promise<void> => {
+    if (!user || !isTreasurerOrAbove) return;
+    try {
+      await deleteDoc(doc(db, 'receipts', receipt.id));
+      const linkedTx = transactions.find((tx) => tx.receiptId === receipt.id);
+      if (linkedTx) {
+        await updateDoc(doc(db, 'transactions', linkedTx.id), {
+          receiptId: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setHasUnsavedChanges(true);
+      showToast(t.deletedToast, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `receipts/${receipt.id}`);
+    }
+  };
+
   // Load own local fallback photo whenever signed-in user changes
   useEffect(() => {
     try {
@@ -5324,7 +5433,11 @@ export default function App() {
           belongsToLedgerScope(tx, ledgerScope),
         );
         const scopedTxIds = new Set(scopedTransactions.map((tx) => tx.id));
-        const scopedReceipts = receipts.filter((r) => scopedTxIds.has(r.transactionId));
+        const scopedReceipts = receipts.filter(
+          (r) =>
+            scopedTxIds.has(r.transactionId) ||
+            (ledgerScope === 'finanz' && (r.category || '').startsWith('cert_')),
+        );
         return (
           <>
             {readOnlyMemberBanner}
@@ -5346,6 +5459,9 @@ export default function App() {
               onAddTransaction={handleAddTransaction}
               onDeleteTransaction={handleDeleteTransaction}
               onSaveReceipt={handleSaveReceipt}
+              onSaveCertificateReceipt={handleSaveCertificateReceipt}
+              onDeleteReceipt={handleDeleteReceipt}
+              canManageReceipts={isTreasurerOrAbove}
               subTabOrder={layoutOrder.kasseSubOrder}
               initialSubTab={
                 ledgerScope === 'finanz'

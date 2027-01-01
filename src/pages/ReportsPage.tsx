@@ -1,5 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Download, FileDown, FileSpreadsheet, FileText, Printer, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
+  PenTool,
+  Printer,
+  Save,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { SignaturePadModal } from '../components/SignaturePadModal';
 import { YearSelector } from '../components/YearSelector';
 import type { Translations } from '../i18n';
 import { isIncludedInFinanzamt } from '../lib/finance';
@@ -45,6 +59,19 @@ interface ReportsPageProps {
   privateConfig: PrivateConfig;
   preselectedMemberId?: string | null;
   currentUserKey?: string | null;
+  onSaveCertificateReceipt?: (payload: {
+    memberId: string;
+    memberNo?: string;
+    memberName: string;
+    certKind: 'beitrag' | 'spende' | 'sachspende' | 'alle';
+    year: number;
+    issueDate: string;
+    amount: number;
+    pdfDataUrl: string;
+    fileName: string;
+  }) => Promise<boolean>;
+  onDeleteReceipt?: (receipt: ReceiptRecord) => Promise<void>;
+  canManageReceipts?: boolean;
 }
 
 type ReportSubTab = 'beitrag' | 'member' | 'accountant' | 'receipts';
@@ -53,6 +80,56 @@ const CERT_SIG_STORAGE_KEY = 'ditib_cert_signature_v1';
 
 export function getSignatureStorageKey(userKey?: string | null): string {
   return userKey ? `ditib_user_signature_${userKey}` : CERT_SIG_STORAGE_KEY;
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ğ/g, 'g')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/i̇/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ü/g, 'u')
+    .replace(/ç/g, 'c')
+    .replace(/ä/g, 'a')
+    .replace(/ß/g, 'ss')
+    .trim();
+}
+
+function splitFullName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) {
+    return { firstName: parts[0] || '', lastName: '' };
+  }
+  return {
+    firstName: parts.slice(0, -1).join(' '),
+    lastName: parts[parts.length - 1],
+  };
+}
+
+function isCertificateReceipt(receipt: ReceiptRecord): boolean {
+  return (receipt.category || '').startsWith('cert_');
+}
+
+function parseCertificateDescription(receipt: ReceiptRecord): { name: string; kindLabel: string } {
+  const raw = receipt.description || '';
+  if (raw.includes(' | ')) {
+    const [name, kind] = raw.split(' | ');
+    return { name: name.trim(), kindLabel: (kind || '').trim() };
+  }
+  const cat = receipt.category || '';
+  const fallbackKind =
+    cat === 'cert_beitrag'
+      ? 'Beitrag'
+      : cat === 'cert_spende'
+      ? 'Spende'
+      : cat === 'cert_sachspende'
+      ? 'Sachspende'
+      : cat === 'cert_alle'
+      ? 'Alle'
+      : '';
+  return { name: raw.trim(), kindLabel: fallbackKind };
 }
 
 export function ReportsPage({
@@ -70,11 +147,28 @@ export function ReportsPage({
   privateConfig,
   preselectedMemberId,
   currentUserKey = null,
+  onSaveCertificateReceipt,
+  onDeleteReceipt,
+  canManageReceipts = false,
 }: ReportsPageProps) {
   const [subTab, setSubTab] = useState<ReportSubTab>('beitrag');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(preselectedMemberId || '');
   const [monthFilter, setMonthFilter] = useState<number | 'all'>('all');
   const [busy, setBusy] = useState(false);
+  const [savingCert, setSavingCert] = useState(false);
+  const [savedFeedback, setSavedFeedback] = useState(false);
+  const [sigModalOpen, setSigModalOpen] = useState(false);
+  const [pendingDeleteReceipt, setPendingDeleteReceipt] = useState<ReceiptRecord | null>(null);
+  const [deletingReceipt, setDeletingReceipt] = useState(false);
+
+  // Inline Name / Nachname / Jahr filters aligned right on tabs row
+  const [filterFirstName, setFilterFirstName] = useState<string>('');
+  const [filterLastName, setFilterLastName] = useState<string>('');
+  const [filterYear, setFilterYear] = useState<string>(String(year));
+
+  useEffect(() => {
+    setFilterYear(String(year));
+  }, [year]);
 
   // Zuwendungsbestätigung options matching Muster.pdf
   const [certKind, setCertKind] = useState<CertificateKind>('beitrag');
@@ -82,10 +176,6 @@ export function ReportsPage({
   const [sachspendeValue, setSachspendeValue] = useState<string>('');
   const [salutation, setSalutation] = useState<'Herr / Frau' | 'Herr' | 'Frau'>('Herr / Frau');
   const [issueDate, setIssueDate] = useState<string>(todayIso());
-  const [chairmanName, setChairmanName] = useState<string>(
-    privateConfig.vorsitzenderName || 'Yasar Akbas',
-  );
-  const [chairmanTitle, setChairmanTitle] = useState<string>('Vorstandsvorsitzender');
   const [treasurerName, setTreasurerName] = useState<string>(
     privateConfig.kassiererName || 'Murat Türksoy',
   );
@@ -101,7 +191,6 @@ export function ReportsPage({
       return null;
     }
   });
-  const sigInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     try {
@@ -113,13 +202,10 @@ export function ReportsPage({
   }, [userSigKey]);
 
   useEffect(() => {
-    if (privateConfig.vorsitzenderName) {
-      setChairmanName(privateConfig.vorsitzenderName);
-    }
     if (privateConfig.kassiererName) {
       setTreasurerName(privateConfig.kassiererName);
     }
-  }, [privateConfig.kassiererName, privateConfig.vorsitzenderName]);
+  }, [privateConfig.kassiererName]);
 
   useEffect(() => {
     if (preselectedMemberId) {
@@ -137,6 +223,33 @@ export function ReportsPage({
     () => [...members].sort((a, b) => a.fullName.localeCompare(b.fullName, 'tr')),
     [members],
   );
+
+  const availableFilterYears = useMemo(() => {
+    const set = new Set<number>([...years, year]);
+    receipts.forEach((r) => {
+      if (Number.isFinite(r.year)) set.add(r.year);
+    });
+    return Array.from(set).sort((a, b) => b - a);
+  }, [years, year, receipts]);
+
+  const filteredMembers = useMemo(() => {
+    const firstQ = normalizeSearchText(filterFirstName);
+    const lastQ = normalizeSearchText(filterLastName);
+    if (!firstQ && !lastQ) return sortedMembers;
+    return sortedMembers.filter((m) => {
+      if (m.id === selectedMemberId) return true;
+      const { firstName, lastName } = splitFullName(m.fullName);
+      const firstMatch =
+        !firstQ ||
+        normalizeSearchText(firstName).includes(firstQ) ||
+        normalizeSearchText(m.fullName).includes(firstQ);
+      const lastMatch =
+        !lastQ ||
+        normalizeSearchText(lastName).includes(lastQ) ||
+        normalizeSearchText(m.fullName).includes(lastQ);
+      return firstMatch && lastMatch;
+    });
+  }, [sortedMembers, filterFirstName, filterLastName, selectedMemberId]);
 
   const selectedMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) || null,
@@ -201,16 +314,44 @@ export function ReportsPage({
     return ids;
   }, [transactions, year]);
 
-  const periodReceipts = useMemo(
-    () =>
-      receipts.filter(
-        (r) =>
-          r.year === year &&
-          (!r.transactionId || !excludedTxIds.has(r.transactionId)) &&
-          r.category !== 'canteen_expense',
-      ),
-    [receipts, year, excludedTxIds],
+  const periodReceipts = useMemo(() => {
+    const firstQ = normalizeSearchText(filterFirstName);
+    const lastQ = normalizeSearchText(filterLastName);
+    const yearNum = filterYear === 'all' ? null : Number(filterYear);
+
+    return receipts.filter((r) => {
+      if (r.category === 'canteen_expense') return false;
+      if (!isCertificateReceipt(r) && r.transactionId && excludedTxIds.has(r.transactionId)) {
+        return false;
+      }
+      if (yearNum !== null && r.year !== yearNum) return false;
+      if (firstQ || lastQ) {
+        const displayName = isCertificateReceipt(r)
+          ? parseCertificateDescription(r).name
+          : r.description || r.fileName || '';
+        const { firstName, lastName } = splitFullName(displayName);
+        const normFull = normalizeSearchText(displayName);
+        const firstMatch =
+          !firstQ || normalizeSearchText(firstName).includes(firstQ) || normFull.includes(firstQ);
+        const lastMatch =
+          !lastQ || normalizeSearchText(lastName).includes(lastQ) || normFull.includes(lastQ);
+        if (!firstMatch || !lastMatch) return false;
+      }
+      return true;
+    });
+  }, [receipts, excludedTxIds, filterYear, filterFirstName, filterLastName]);
+
+  const savedCertCount = useMemo(
+    () => periodReceipts.filter((r) => isCertificateReceipt(r)).length,
+    [periodReceipts],
   );
+
+  const currentMemberSavedCert = useMemo(() => {
+    if (!selectedMember) return null;
+    const safeMemberId = selectedMember.id.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'member';
+    const txId = `cert_${safeMemberId}_${year}_${certKind}`.slice(0, 120);
+    return receipts.find((r) => r.transactionId === txId) || null;
+  }, [receipts, selectedMember, year, certKind]);
 
   const eurSummary = useMemo(() => {
     const inc = periodTxs.filter((x) => x.type === 'income');
@@ -298,22 +439,15 @@ export function ReportsPage({
     return lines;
   }, [certKind, issueDate, memberTaxData, parsedSachValue, sachspendeDesc, year]);
 
-  const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result || '');
-      setSignatureDataUrl(url);
-      try {
-        localStorage.setItem(userSigKey, url);
-        localStorage.setItem(CERT_SIG_STORAGE_KEY, url);
-      } catch {
-        // Ignore storage quota errors
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+  const handleSaveSignatureFromPad = (url: string) => {
+    setSignatureDataUrl(url);
+    setIncludeSignature(true);
+    try {
+      localStorage.setItem(userSigKey, url);
+      localStorage.setItem(CERT_SIG_STORAGE_KEY, url);
+    } catch {
+      // Ignore storage quota errors
+    }
   };
 
   const handleClearSignature = () => {
@@ -337,8 +471,6 @@ export function ReportsPage({
           amount: effectiveCertAmount,
           salutation,
           issueDate,
-          chairmanName: chairmanName.trim() || 'Yasar Akbas',
-          chairmanTitle: chairmanTitle.trim() || 'Vorstandsvorsitzender',
           treasurerName: treasurerName.trim() || 'Murat Türksoy',
           includeStamp,
           includeSignature,
@@ -348,11 +480,56 @@ export function ReportsPage({
           sachspendeDescription: sachspendeDesc,
           itemizedLines: certItemizedLines,
           privateConfig,
+          download: true,
         },
         publicConfig,
       );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSaveCertificateToBelege = async () => {
+    if (!selectedMember || !onSaveCertificateReceipt) return;
+    setSavingCert(true);
+    try {
+      const result = await generateBeitragCertificatePdf(
+        {
+          member: selectedMember,
+          year,
+          amount: effectiveCertAmount,
+          salutation,
+          issueDate,
+          treasurerName: treasurerName.trim() || 'Murat Türksoy',
+          includeStamp,
+          includeSignature,
+          includeMemberId,
+          signatureDataUrl,
+          certKind,
+          sachspendeDescription: sachspendeDesc,
+          itemizedLines: certItemizedLines,
+          privateConfig,
+          download: false,
+        },
+        publicConfig,
+      );
+      const ok = await onSaveCertificateReceipt({
+        memberId: selectedMember.id,
+        memberNo: selectedMember.memberNo,
+        memberName: selectedMember.fullName,
+        certKind,
+        year,
+        issueDate,
+        amount: effectiveCertAmount,
+        pdfDataUrl: result.dataUrl,
+        fileName: result.fileName,
+      });
+      if (ok) {
+        setSavedFeedback(true);
+        window.setTimeout(() => setSavedFeedback(false), 2600);
+      }
+    } finally {
+      setSavingCert(false);
     }
   };
 
@@ -420,35 +597,95 @@ export function ReportsPage({
         />
       </div>
 
-      {/* Sub-navigation tabs */}
-      <div className="no-print flex flex-wrap gap-1 p-1 bg-[#F1F3F6] border border-[#E2E5E9] rounded-xl w-fit">
-        {(
-          [
-            {
-              key: 'beitrag',
-              label:
-                lang === 'de'
-                  ? 'Mitgliedsbeitrag-Bescheinigung'
-                  : lang === 'ar'
-                  ? 'شهادة الاشتراك'
-                  : 'Aidat Belgesi',
-            },
-            { key: 'member', label: t.memberCertTab },
-            { key: 'accountant', label: t.accountantTab },
-            { key: 'receipts', label: `${t.receiptBundleTab} (${periodReceipts.length})` },
-          ] as Array<{ key: ReportSubTab; label: string }>
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setSubTab(tab.key)}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
-              subTab === tab.key ? 'bg-white text-[#14181F] shadow-xs' : 'text-[#525B68] hover:text-[#14181F]'
-            }`}
+      {/* Sub-navigation tabs + Right-aligned Name / Nachname / Jahr filters */}
+      <div className="no-print flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1 p-1 bg-[#F1F3F6] border border-[#E2E5E9] rounded-xl w-fit">
+          {(
+            [
+              {
+                key: 'beitrag',
+                label:
+                  lang === 'de'
+                    ? 'Mitgliedsbeitrag-Bescheinigung'
+                    : lang === 'ar'
+                    ? 'شهادة الاشتراك'
+                    : 'Aidat Belgesi',
+              },
+              { key: 'member', label: t.memberCertTab },
+              { key: 'accountant', label: t.accountantTab },
+              { key: 'receipts', label: `${t.receiptBundleTab} (${periodReceipts.length})` },
+            ] as Array<{ key: ReportSubTab; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setSubTab(tab.key)}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
+                subTab === tab.key ? 'bg-white text-[#14181F] shadow-xs' : 'text-[#525B68] hover:text-[#14181F]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#64748B] pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={filterFirstName}
+              onChange={(e) => setFilterFirstName(e.target.value)}
+              placeholder={lang === 'de' ? 'Name' : lang === 'ar' ? 'الاسم' : 'Ad (Name)'}
+              aria-label={lang === 'de' ? 'Name filtern' : 'Ada göre filtrele'}
+              className="w-32 sm:w-36 ps-8 pe-2.5 py-2 text-xs border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] focus:outline-none focus:border-[#0B2D59]"
+            />
+          </div>
+          <input
+            type="text"
+            value={filterLastName}
+            onChange={(e) => setFilterLastName(e.target.value)}
+            placeholder={lang === 'de' ? 'Nachname' : lang === 'ar' ? 'الكنية' : 'Soyad (Nachname)'}
+            aria-label={lang === 'de' ? 'Nachname filtern' : 'Soyada göre filtrele'}
+            className="w-32 sm:w-36 px-3 py-2 text-xs border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] focus:outline-none focus:border-[#0B2D59]"
+          />
+          <select
+            value={filterYear}
+            onChange={(e) => {
+              const val = e.target.value;
+              setFilterYear(val);
+              if (val !== 'all') {
+                const parsed = Number(val);
+                if (Number.isFinite(parsed) && parsed !== year) {
+                  onChangeYear(parsed);
+                }
+              }
+            }}
+            aria-label={lang === 'de' ? 'Jahr filtern' : 'Yıla göre filtrele'}
+            className="px-3 py-2 text-xs font-mono font-semibold border border-[#E2E5E9] rounded-xl bg-white text-[#14181F] focus:outline-none focus:border-[#0B2D59]"
           >
-            {tab.label}
-          </button>
-        ))}
+            <option value="all">{lang === 'de' ? 'Alle Jahre' : 'Tüm Yıllar'}</option>
+            {availableFilterYears.map((y) => (
+              <option key={y} value={String(y)}>
+                {y}
+              </option>
+            ))}
+          </select>
+          {(filterFirstName || filterLastName || filterYear !== String(year)) && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilterFirstName('');
+                setFilterLastName('');
+                setFilterYear(String(year));
+              }}
+              title={lang === 'de' ? 'Filter zurücksetzen' : 'Filtreyi sıfırla'}
+              className="p-2 text-xs text-[#64748B] hover:text-[#E3010B] bg-white border border-[#E2E5E9] rounded-xl cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {!privateConfig.steuernummer && (
@@ -462,41 +699,73 @@ export function ReportsPage({
       {subTab === 'beitrag' && (
         <div className="space-y-6">
           <div className="no-print bg-white border border-[#E2E5E9] rounded-2xl p-5 space-y-4">
-            {/* 4-option Zuwendung type selector: Beitrag | Spende | Sachspende | Alle */}
-            <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-[#E2E5E9]">
-              <span className="text-xs font-semibold text-[#525B68] me-1">
-                {lang === 'de' ? 'Art der Zuwendung:' : 'Belge Türü:'}
-              </span>
-              {(
-                [
-                  { key: 'beitrag', label: 'Beitrag' },
-                  { key: 'spende', label: 'Spende' },
-                  { key: 'sachspende', label: 'Sachspende' },
-                  { key: 'alle', label: 'Alle' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => {
-                    setCertKind(opt.key);
-                    setAmountOverride('');
-                  }}
-                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer transition-colors ${
-                    certKind === opt.key
-                      ? 'bg-[#0B2D59] text-white border-[#0B2D59]'
-                      : 'bg-[#F8F9FA] text-[#14181F] border-[#E2E5E9] hover:border-[#0B2D59]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            {/* 4-option Zuwendung type selector: Beitrag | Spende | Sachspende | Alle + Page-specific Speichern button */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-[#525B68] me-1">
+                  {lang === 'de' ? 'Art der Zuwendung:' : 'Belge Türü:'}
+                </span>
+                {(
+                  [
+                    { key: 'beitrag', label: 'Beitrag' },
+                    { key: 'spende', label: 'Spende' },
+                    { key: 'sachspende', label: 'Sachspende' },
+                    { key: 'alle', label: 'Alle' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setCertKind(opt.key);
+                      setAmountOverride('');
+                    }}
+                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer transition-colors ${
+                      certKind === opt.key
+                        ? 'bg-[#0B2D59] text-white border-[#0B2D59]'
+                        : 'bg-[#F8F9FA] text-[#14181F] border-[#E2E5E9] hover:border-[#0B2D59]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {(savedFeedback || currentMemberSavedCert) && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-semibold text-[#15803D]">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {lang === 'de' ? 'In Belege gespeichert' : 'Belege’de kayıtlı'}
+                  </span>
+                )}
+                {canManageReceipts && onSaveCertificateReceipt && (
+                  <button
+                    type="button"
+                    onClick={handleSaveCertificateToBelege}
+                    disabled={!selectedMember || savingCert || busy}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] disabled:opacity-50 rounded-xl cursor-pointer transition-colors"
+                    title={
+                      lang === 'de'
+                        ? 'Bescheinigung im Tab Belege speichern'
+                        : 'Belgeyi Belege sekmesine kaydet'
+                    }
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {savingCert ? '...' : 'Speichern'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
               <div className="md:col-span-5">
                 <label className="block text-xs font-medium text-[#525B68] mb-1">
                   {t.selectMemberLabel}
+                  {(filterFirstName || filterLastName) && (
+                    <span className="ms-1.5 text-[11px] text-[#0B2D59] font-semibold">
+                      ({filteredMembers.length})
+                    </span>
+                  )}
                 </label>
                 <select
                   value={selectedMemberId}
@@ -504,7 +773,7 @@ export function ReportsPage({
                   className="w-full px-3 py-2.5 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
                 >
                   <option value="">{t.selectMemberPlaceholder}</option>
-                  {sortedMembers.map((m) => (
+                  {filteredMembers.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.memberNo ? `#${m.memberNo} · ` : ''}{m.fullName}
                     </option>
@@ -587,18 +856,7 @@ export function ReportsPage({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-3 border-t border-[#E2E5E9]">
-              <div className="md:col-span-3">
-                <label className="block text-xs font-medium text-[#525B68] mb-1">
-                  {lang === 'de' ? 'Vorstandsvorsitzender' : 'Başkan Adı'}
-                </label>
-                <input
-                  type="text"
-                  value={chairmanName}
-                  onChange={(e) => setChairmanName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-[#E2E5E9] rounded-xl bg-white text-[#14181F]"
-                />
-              </div>
-              <div className="md:col-span-2">
+              <div className="md:col-span-4">
                 <label className="block text-xs font-medium text-[#525B68] mb-1">
                   {lang === 'de' ? 'i.V. Name' : 'i.V. İmzalayan'}
                 </label>
@@ -610,7 +868,7 @@ export function ReportsPage({
                 />
               </div>
 
-              <div className="md:col-span-7 flex flex-wrap items-center justify-between gap-2">
+              <div className="md:col-span-8 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3 text-xs text-[#14181F]">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -639,26 +897,20 @@ export function ReportsPage({
                     />
                     <span>{lang === 'de' ? 'Mitglieds-ID' : 'Üye ID'}</span>
                   </label>
-                  <input
-                    ref={sigInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleSignatureUpload}
-                    className="hidden"
-                  />
                   <button
                     type="button"
-                    onClick={() => sigInputRef.current?.click()}
+                    onClick={() => setSigModalOpen(true)}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#0B2D59] bg-[#F8F9FA] border border-[#CBD5E1] rounded-xl hover:bg-[#EFF6FF] cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    {lang === 'de' ? 'Signatur' : 'İmza Yükle'}
+                    <PenTool className="w-3.5 h-3.5" />
+                    {lang === 'de' ? 'Signatur' : 'İmza At'}
                   </button>
                   {signatureDataUrl && (
                     <button
                       type="button"
                       onClick={handleClearSignature}
                       className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-[#E3010B] hover:underline cursor-pointer"
+                      title={lang === 'de' ? 'Signatur entfernen' : 'İmzayı kaldır'}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -853,7 +1105,7 @@ export function ReportsPage({
               <p>Es wird bestätigt, dass die Zuwendung nur zur Förderung Religiöser Zwecke verwendet wird.</p>
             </div>
 
-            {/* Signature block: Ort/Datum label left, Burscheid'den + date centered above centered stamp & Muhasip */}
+            {/* Signature block: only i.V. Name & clickable stamp/digital signature area (no Vorstandsvorsitzender) */}
             <div className="pt-4 space-y-2">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 items-center text-xs">
                 <p className="text-[#525B68]">Ort, Datum und Unterschrift des Zuwendungsempfängers</p>
@@ -863,14 +1115,18 @@ export function ReportsPage({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 items-end pt-2">
-                <div className="text-center">
-                  <div className="border-t border-[#14181F] pt-2">
-                    <p className="font-semibold text-sm text-[#14181F]">{chairmanName || 'Yasar Akbas'}</p>
-                    <p className="text-xs text-[#525B68]">{chairmanTitle || 'Vorstandsvorsitzender'}</p>
-                  </div>
-                </div>
+                <div className="hidden sm:block" />
                 <div className="relative text-center">
-                  <div className="relative h-24 flex items-end justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setSigModalOpen(true)}
+                    title={
+                      lang === 'de'
+                        ? 'Klicken zum Vergrößern & digitalen Unterschreiben'
+                        : 'Büyütmek ve dijital imza atmak için tıklayın'
+                    }
+                    className="group relative w-full h-28 flex items-end justify-center rounded-xl border border-transparent hover:border-dashed hover:border-[#0B2D59]/50 hover:bg-[#EFF6FF]/40 print:border-0 print:bg-transparent cursor-pointer transition-colors"
+                  >
                     {includeStamp && (
                       <img
                         src="/assets/ditib-burscheid-stamp.png"
@@ -885,10 +1141,14 @@ export function ReportsPage({
                       <img
                         src={signatureDataUrl}
                         alt="Unterschrift"
-                        className="max-h-16 max-w-[75%] w-auto object-contain -mb-1 relative z-20"
+                        className="max-h-16 max-w-[78%] w-auto object-contain mb-0.5 relative z-20"
                       />
                     )}
-                  </div>
+                    <span className="no-print absolute top-1.5 end-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/90 border border-[#CBD5E1] text-[10px] font-semibold text-[#0B2D59] opacity-70 group-hover:opacity-100 shadow-2xs transition-opacity z-30">
+                      <PenTool className="w-3 h-3" />
+                      {lang === 'de' ? 'Unterschreiben' : 'İmza At'}
+                    </span>
+                  </button>
                   <div className="border-t border-[#14181F] pt-2 relative z-10">
                     <p className="font-semibold text-sm text-[#14181F]">
                       i.V. {treasurerName || 'Murat Türksoy'}
@@ -931,7 +1191,7 @@ export function ReportsPage({
                 className="w-full px-3 py-2.5 text-sm border border-[#E2E5E9] bg-white text-[#14181F]"
               >
                 <option value="">{t.selectMemberPlaceholder}</option>
-                {sortedMembers.map((m) => (
+                {filteredMembers.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.fullName} {m.memberNo ? `(#${m.memberNo})` : ''}
                   </option>
@@ -1183,19 +1443,28 @@ export function ReportsPage({
         </div>
       )}
 
-      {/* TAB 3: Scanned Receipts Bundle (Quittungen / Belege) */}
+      {/* TAB 3: Saved Certificates & Scanned Receipts Bundle (Belege) */}
       {subTab === 'receipts' && (
         <div className="space-y-5">
-          <div className="bg-white border border-[#E2E5E9] p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm text-[#14181F]">
-              <span className="font-semibold">{t.receiptCountLabel}:</span>{' '}
-              <span className="font-mono tabular-nums">{periodReceipts.length}</span>
+          <div className="bg-white border border-[#E2E5E9] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm text-[#14181F]">
+              <span>
+                <span className="font-semibold">{t.receiptCountLabel}:</span>{' '}
+                <span className="font-mono font-bold tabular-nums">{periodReceipts.length}</span>
+              </span>
+              {savedCertCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-semibold text-[#15803D]">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {savedCertCount}{' '}
+                  {lang === 'de' ? 'Bescheinigung(en) fertig' : 'Belge tamamlandı'}
+                </span>
+              )}
             </div>
             <button
               type="button"
               onClick={handleGenerateBundle}
               disabled={periodReceipts.length === 0 || busy}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#E3010B] rounded-xl disabled:opacity-50 cursor-pointer"
             >
               <Download className="w-4 h-4" />
               {t.generateBundlePdfBtn}
@@ -1203,72 +1472,193 @@ export function ReportsPage({
           </div>
 
           {periodReceipts.length === 0 ? (
-            <div className="bg-white border border-[#E2E5E9] p-10 text-center text-sm text-[#525B68]">
-              {t.noReceiptsYet}
+            <div className="bg-white border border-[#E2E5E9] rounded-2xl p-10 text-center text-sm text-[#525B68]">
+              {filterFirstName || filterLastName
+                ? lang === 'de'
+                  ? 'Keine passenden Belege für diesen Filter gefunden.'
+                  : 'Bu filtreye uygun belge bulunamadı.'
+                : t.noReceiptsYet}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {periodReceipts
+              {[...periodReceipts]
                 .sort((a, b) => b.date.localeCompare(a.date))
-                .map((r) => (
-                  <article key={r.id} className="bg-white border border-[#E2E5E9] flex flex-col">
-                    <div className="aspect-[4/3] bg-[#F1F3F6] border-b border-[#E2E5E9] overflow-hidden flex items-center justify-center">
-                      {r.imageDataUrl.startsWith('data:application/pdf') ? (
-                        <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
-                          <FileText className="w-12 h-12 text-[#E3010B]" />
-                          <span className="text-xs font-bold text-[#14181F]">PDF</span>
-                          <span className="text-[11px] font-mono text-[#525B68] break-all line-clamp-2">
-                            {r.fileName || `Quittung_${r.date}.pdf`}
-                          </span>
-                        </div>
-                      ) : (
-                        <img
-                          src={r.imageDataUrl}
-                          alt={r.receiptNo || r.description || 'Quittung'}
-                          className="w-full h-full object-contain"
-                        />
-                      )}
-                    </div>
-                    <div className="p-4 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-xs font-mono text-[#525B68] tabular-nums">
-                          {formatDateDisplay(r.date, lang)}
-                          {r.receiptNo ? ` · #${r.receiptNo}` : ''}
-                        </p>
-                        <p className="text-sm font-semibold text-[#14181F] truncate">
-                          {r.description || (r.category ? t.txCategories[r.category as keyof typeof t.txCategories] : 'Quittung')}
-                        </p>
-                        <p className="font-mono text-xs font-semibold text-[#B91C1C] tabular-nums">
-                          {formatCurrency(r.amount, lang)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          generateReceiptPdf(
-                            {
-                              receiptNo: r.receiptNo,
-                              date: r.date,
-                              category: r.category || 'other_expense',
-                              amount: r.amount,
-                              description: r.description,
-                              imageDataUrl: r.imageDataUrl,
-                            },
-                            publicConfig,
-                            privateConfig,
-                            r.fileName || `Quittung_${r.date}.pdf`,
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14181F] border border-[#E2E5E9] hover:bg-[#F1F3F6] shrink-0 cursor-pointer"
+                .map((r) => {
+                  const isCert = isCertificateReceipt(r);
+                  const certInfo = isCert ? parseCertificateDescription(r) : null;
+                  return (
+                    <article
+                      key={r.id}
+                      className={`bg-white border rounded-2xl overflow-hidden flex flex-col ${
+                        isCert ? 'border-[#A7F3D0]' : 'border-[#E2E5E9]'
+                      }`}
+                    >
+                      <div
+                        className={`aspect-[4/3] border-b overflow-hidden flex items-center justify-center relative ${
+                          isCert
+                            ? 'bg-[#F0FDF4] border-[#A7F3D0]'
+                            : 'bg-[#F1F3F6] border-[#E2E5E9]'
+                        }`}
                       >
-                        <FileText className="w-3.5 h-3.5" />
-                        PDF
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                        {isCert && (
+                          <span className="absolute top-2.5 start-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#15803D] text-white text-[10px] font-bold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {lang === 'de' ? 'Fertig' : 'Tamamlandı'}
+                          </span>
+                        )}
+                        {isCert && (
+                          <span className="absolute top-2.5 end-2.5 px-2 py-0.5 rounded-md bg-white border border-[#A7F3D0] text-[10px] font-mono font-bold text-[#0B2D59]">
+                            {r.year}
+                          </span>
+                        )}
+                        {r.imageDataUrl.startsWith('data:application/pdf') ? (
+                          <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
+                            <FileText
+                              className={`w-12 h-12 ${isCert ? 'text-[#15803D]' : 'text-[#E3010B]'}`}
+                            />
+                            <span className="text-xs font-bold text-[#14181F]">
+                              {isCert && certInfo?.kindLabel
+                                ? `Bestätigung · ${certInfo.kindLabel}`
+                                : 'PDF'}
+                            </span>
+                            <span className="text-[11px] font-mono text-[#525B68] break-all line-clamp-2">
+                              {r.fileName || `Quittung_${r.date}.pdf`}
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={r.imageDataUrl}
+                            alt={r.receiptNo || r.description || 'Quittung'}
+                            className="w-full h-full object-contain"
+                          />
+                        )}
+                      </div>
+                      <div className="p-4 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-mono text-[#525B68] tabular-nums">
+                            {formatDateDisplay(r.date, lang)}
+                            {r.receiptNo ? ` · #${r.receiptNo}` : ''}
+                          </p>
+                          <p className="text-sm font-semibold text-[#14181F] truncate">
+                            {isCert && certInfo
+                              ? certInfo.name
+                              : r.description ||
+                                (r.category
+                                  ? t.txCategories[r.category as keyof typeof t.txCategories]
+                                  : 'Quittung')}
+                          </p>
+                          <p
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              isCert ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                            }`}
+                          >
+                            {formatCurrency(r.amount, lang)}
+                            {isCert && certInfo?.kindLabel ? ` · ${certInfo.kindLabel}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              generateReceiptPdf(
+                                {
+                                  receiptNo: r.receiptNo,
+                                  date: r.date,
+                                  category: r.category || 'other_expense',
+                                  amount: r.amount,
+                                  description: r.description,
+                                  imageDataUrl: r.imageDataUrl,
+                                },
+                                publicConfig,
+                                privateConfig,
+                                r.fileName || `Quittung_${r.date}.pdf`,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-[#14181F] border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            PDF
+                          </button>
+                          {canManageReceipts && onDeleteReceipt && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteReceipt(r)}
+                              className="p-2 text-[#B91C1C] border border-[#FECACA] rounded-xl hover:bg-[#FEF2F2] cursor-pointer"
+                              title={lang === 'de' ? 'Beleg löschen' : 'Belgeyi sil'}
+                              aria-label={lang === 'de' ? 'Beleg löschen' : 'Belgeyi sil'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Enlarged Digital Signature Pad Modal */}
+      <SignaturePadModal
+        open={sigModalOpen}
+        lang={lang}
+        signerName={treasurerName || 'Murat Türksoy'}
+        initialDataUrl={signatureDataUrl}
+        onClose={() => setSigModalOpen(false)}
+        onSave={handleSaveSignatureFromPad}
+        onClear={handleClearSignature}
+      />
+
+      {/* In-app Delete Confirmation Modal (no window.confirm) */}
+      {pendingDeleteReceipt && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingReceipt) setPendingDeleteReceipt(null);
+          }}
+        >
+          <div className="bg-white border border-[#E2E5E9] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-bold text-[#14181F]">
+              {lang === 'de' ? 'Beleg wirklich löschen?' : 'Belge silinsin mi?'}
+            </h3>
+            <p className="text-sm text-[#525B68]">
+              {isCertificateReceipt(pendingDeleteReceipt)
+                ? parseCertificateDescription(pendingDeleteReceipt).name
+                : pendingDeleteReceipt.description || pendingDeleteReceipt.fileName || pendingDeleteReceipt.date}{' '}
+              ({pendingDeleteReceipt.year})
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingReceipt}
+                onClick={() => setPendingDeleteReceipt(null)}
+                className="px-4 py-2 text-xs sm:text-sm font-semibold text-[#14181F] bg-white border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
+              >
+                {lang === 'de' ? 'Abbrechen' : 'İptal'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingReceipt}
+                onClick={async () => {
+                  if (!onDeleteReceipt) return;
+                  setDeletingReceipt(true);
+                  try {
+                    await onDeleteReceipt(pendingDeleteReceipt);
+                    setPendingDeleteReceipt(null);
+                  } finally {
+                    setDeletingReceipt(false);
+                  }
+                }}
+                className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#E3010B] hover:bg-[#B80009] rounded-xl disabled:opacity-50 cursor-pointer"
+              >
+                {deletingReceipt ? '...' : lang === 'de' ? 'Löschen' : 'Sil'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
