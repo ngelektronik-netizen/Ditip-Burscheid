@@ -76,10 +76,34 @@ interface ReportsPageProps {
 
 type ReportSubTab = 'beitrag' | 'member' | 'accountant' | 'receipts';
 
-const CERT_SIG_STORAGE_KEY = 'ditib_cert_signature_v1';
+const LEGACY_CERT_SIG_STORAGE_KEY = 'ditib_cert_signature_v1';
+const CERT_SIG_STORAGE_KEY = 'ditib_drawn_signature_v2';
 
 export function getSignatureStorageKey(userKey?: string | null): string {
-  return userKey ? `ditib_user_signature_${userKey}` : CERT_SIG_STORAGE_KEY;
+  return userKey ? `ditib_user_drawn_signature_v2_${userKey}` : CERT_SIG_STORAGE_KEY;
+}
+
+export function clearLegacySignatureKeys(userKey?: string | null): void {
+  try {
+    localStorage.removeItem(LEGACY_CERT_SIG_STORAGE_KEY);
+    if (userKey) {
+      localStorage.removeItem(`ditib_user_signature_${userKey}`);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadValidDrawnSignature(userSigKey: string): string | null {
+  try {
+    const saved = localStorage.getItem(userSigKey) || localStorage.getItem(CERT_SIG_STORAGE_KEY);
+    if (saved && saved.startsWith('data:image/png;base64,')) {
+      return saved;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeSearchText(value: string): string {
@@ -185,21 +209,14 @@ export function ReportsPage({
   const [includeMemberId, setIncludeMemberId] = useState<boolean>(false);
   const userSigKey = getSignatureStorageKey(currentUserKey);
   const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(userSigKey) || localStorage.getItem(CERT_SIG_STORAGE_KEY) || null;
-    } catch {
-      return null;
-    }
+    clearLegacySignatureKeys(currentUserKey);
+    return loadValidDrawnSignature(userSigKey);
   });
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(userSigKey) || localStorage.getItem(CERT_SIG_STORAGE_KEY);
-      if (saved) setSignatureDataUrl(saved);
-    } catch {
-      // ignore
-    }
-  }, [userSigKey]);
+    clearLegacySignatureKeys(currentUserKey);
+    setSignatureDataUrl(loadValidDrawnSignature(userSigKey));
+  }, [userSigKey, currentUserKey]);
 
   useEffect(() => {
     if (privateConfig.kassiererName) {
@@ -440,9 +457,11 @@ export function ReportsPage({
   }, [certKind, issueDate, memberTaxData, parsedSachValue, sachspendeDesc, year]);
 
   const handleSaveSignatureFromPad = (url: string) => {
+    if (!url.startsWith('data:image/png;base64,')) return;
     setSignatureDataUrl(url);
     setIncludeSignature(true);
     try {
+      clearLegacySignatureKeys(currentUserKey);
       localStorage.setItem(userSigKey, url);
       localStorage.setItem(CERT_SIG_STORAGE_KEY, url);
     } catch {
@@ -453,6 +472,7 @@ export function ReportsPage({
   const handleClearSignature = () => {
     setSignatureDataUrl(null);
     try {
+      clearLegacySignatureKeys(currentUserKey);
       localStorage.removeItem(userSigKey);
       localStorage.removeItem(CERT_SIG_STORAGE_KEY);
     } catch {
@@ -1480,121 +1500,138 @@ export function ReportsPage({
                 : t.noReceiptsYet}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[...periodReceipts]
-                .sort((a, b) => b.date.localeCompare(a.date))
-                .map((r) => {
-                  const isCert = isCertificateReceipt(r);
-                  const certInfo = isCert ? parseCertificateDescription(r) : null;
-                  return (
-                    <article
-                      key={r.id}
-                      className={`bg-white border rounded-2xl overflow-hidden flex flex-col ${
-                        isCert ? 'border-[#A7F3D0]' : 'border-[#E2E5E9]'
-                      }`}
-                    >
-                      <div
-                        className={`aspect-[4/3] border-b overflow-hidden flex items-center justify-center relative ${
-                          isCert
-                            ? 'bg-[#F0FDF4] border-[#A7F3D0]'
-                            : 'bg-[#F1F3F6] border-[#E2E5E9]'
-                        }`}
-                      >
-                        {isCert && (
-                          <span className="absolute top-2.5 start-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#15803D] text-white text-[10px] font-bold">
-                            <CheckCircle2 className="w-3 h-3" />
-                            {lang === 'de' ? 'Fertig' : 'Tamamlandı'}
-                          </span>
-                        )}
-                        {isCert && (
-                          <span className="absolute top-2.5 end-2.5 px-2 py-0.5 rounded-md bg-white border border-[#A7F3D0] text-[10px] font-mono font-bold text-[#0B2D59]">
-                            {r.year}
-                          </span>
-                        )}
-                        {r.imageDataUrl.startsWith('data:application/pdf') ? (
-                          <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
-                            <FileText
-                              className={`w-12 h-12 ${isCert ? 'text-[#15803D]' : 'text-[#E3010B]'}`}
-                            />
-                            <span className="text-xs font-bold text-[#14181F]">
-                              {isCert && certInfo?.kindLabel
-                                ? `Bestätigung · ${certInfo.kindLabel}`
-                                : 'PDF'}
-                            </span>
-                            <span className="text-[11px] font-mono text-[#525B68] break-all line-clamp-2">
-                              {r.fileName || `Quittung_${r.date}.pdf`}
-                            </span>
-                          </div>
-                        ) : (
-                          <img
-                            src={r.imageDataUrl}
-                            alt={r.receiptNo || r.description || 'Quittung'}
-                            className="w-full h-full object-contain"
-                          />
-                        )}
-                      </div>
-                      <div className="p-4 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-mono text-[#525B68] tabular-nums">
+            <div className="bg-white border border-[#E2E5E9] rounded-2xl overflow-x-auto">
+              <table className="w-full text-sm border-collapse min-w-[680px]">
+                <thead>
+                  <tr className="bg-[#F8F9FA] border-b border-[#E2E5E9] text-[11px] font-semibold uppercase tracking-wide text-[#525B68]">
+                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Status' : 'Durum'}</th>
+                    <th className="py-2.5 px-3 text-start">{t.dateLabel}</th>
+                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Beleg-Nr.' : 'Belge No'}</th>
+                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Name / Beschreibung' : 'Ad Soyad / Açıklama'}</th>
+                    <th className="py-2.5 px-3 text-start">{lang === 'de' ? 'Art / Jahr' : 'Tür / Yıl'}</th>
+                    <th className="py-2.5 px-3 text-end">{t.amountLabel}</th>
+                    <th className="py-2.5 px-3 text-end">{lang === 'de' ? 'Aktionen' : 'İşlem'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E5E9]">
+                  {[...periodReceipts]
+                    .sort((a, b) => b.date.localeCompare(a.date))
+                    .map((r) => {
+                      const isCert = isCertificateReceipt(r);
+                      const certInfo = isCert ? parseCertificateDescription(r) : null;
+                      const displayTitle =
+                        isCert && certInfo
+                          ? certInfo.name
+                          : r.description ||
+                            (r.category
+                              ? t.txCategories[r.category as keyof typeof t.txCategories]
+                              : 'Quittung');
+                      const typeText =
+                        isCert && certInfo?.kindLabel
+                          ? certInfo.kindLabel
+                          : r.category
+                          ? t.txCategories[r.category as keyof typeof t.txCategories] || r.category
+                          : 'PDF';
+                      return (
+                        <tr
+                          key={r.id}
+                          className={`hover:bg-[#F8F9FA] transition-colors ${
+                            isCert ? 'bg-[#F0FDF4]/35' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {isCert ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#15803D] text-white text-[11px] font-semibold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {lang === 'de' ? 'Fertig' : 'Tamamlandı'}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F1F3F6] border border-[#E2E5E9] text-[#525B68] text-[11px] font-semibold">
+                                <FileText className="w-3 h-3" />
+                                {lang === 'de' ? 'Beleg' : 'Fiş'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-xs text-[#525B68] whitespace-nowrap tabular-nums">
                             {formatDateDisplay(r.date, lang)}
-                            {r.receiptNo ? ` · #${r.receiptNo}` : ''}
-                          </p>
-                          <p className="text-sm font-semibold text-[#14181F] truncate">
-                            {isCert && certInfo
-                              ? certInfo.name
-                              : r.description ||
-                                (r.category
-                                  ? t.txCategories[r.category as keyof typeof t.txCategories]
-                                  : 'Quittung')}
-                          </p>
-                          <p
-                            className={`font-mono text-xs font-semibold tabular-nums ${
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-xs text-[#525B68] whitespace-nowrap">
+                            {r.receiptNo ? `#${r.receiptNo}` : '—'}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {!isCert && !r.imageDataUrl.startsWith('data:application/pdf') ? (
+                                <img
+                                  src={r.imageDataUrl}
+                                  alt=""
+                                  className="w-7 h-7 rounded object-cover border border-[#E2E5E9] shrink-0 bg-white"
+                                />
+                              ) : (
+                                <FileText
+                                  className={`w-4 h-4 shrink-0 ${
+                                    isCert ? 'text-[#15803D]' : 'text-[#E3010B]'
+                                  }`}
+                                />
+                              )}
+                              <span className="font-semibold text-[#14181F] truncate max-w-[260px]">
+                                {displayTitle}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap text-xs text-[#525B68]">
+                            <span className="font-medium text-[#14181F]">{typeText}</span>
+                            <span className="mx-1 text-[#CBD5E1]">·</span>
+                            <span className="font-mono font-semibold text-[#0B2D59]">{r.year}</span>
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-end font-mono text-xs font-semibold whitespace-nowrap tabular-nums ${
                               isCert ? 'text-[#15803D]' : 'text-[#B91C1C]'
                             }`}
                           >
                             {formatCurrency(r.amount, lang)}
-                            {isCert && certInfo?.kindLabel ? ` · ${certInfo.kindLabel}` : ''}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              generateReceiptPdf(
-                                {
-                                  receiptNo: r.receiptNo,
-                                  date: r.date,
-                                  category: r.category || 'other_expense',
-                                  amount: r.amount,
-                                  description: r.description,
-                                  imageDataUrl: r.imageDataUrl,
-                                },
-                                publicConfig,
-                                privateConfig,
-                                r.fileName || `Quittung_${r.date}.pdf`,
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-[#14181F] border border-[#E2E5E9] rounded-xl hover:bg-[#F1F3F6] cursor-pointer"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            PDF
-                          </button>
-                          {canManageReceipts && onDeleteReceipt && (
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteReceipt(r)}
-                              className="p-2 text-[#B91C1C] border border-[#FECACA] rounded-xl hover:bg-[#FEF2F2] cursor-pointer"
-                              title={lang === 'de' ? 'Beleg löschen' : 'Belgeyi sil'}
-                              aria-label={lang === 'de' ? 'Beleg löschen' : 'Belgeyi sil'}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  generateReceiptPdf(
+                                    {
+                                      receiptNo: r.receiptNo,
+                                      date: r.date,
+                                      category: r.category || 'other_expense',
+                                      amount: r.amount,
+                                      description: r.description,
+                                      imageDataUrl: r.imageDataUrl,
+                                    },
+                                    publicConfig,
+                                    privateConfig,
+                                    r.fileName || `Quittung_${r.date}.pdf`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#14181F] bg-white border border-[#E2E5E9] rounded-lg hover:bg-[#F1F3F6] cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                PDF
+                              </button>
+                              {canManageReceipts && onDeleteReceipt && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDeleteReceipt(r)}
+                                  className="p-1.5 text-[#B91C1C] bg-white border border-[#FECACA] rounded-lg hover:bg-[#FEF2F2] cursor-pointer"
+                                  title={lang === 'de' ? 'Beleg löschen' : 'Belgeyi sil'}
+                                  aria-label={lang === 'de' ? 'Beleg löschen' : 'Belgeyi sil'}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

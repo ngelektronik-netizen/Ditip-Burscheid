@@ -15,10 +15,10 @@ import {
   Phone,
   RotateCcw,
   Trash2,
-  Upload,
   UserCheck,
   X,
 } from 'lucide-react';
+import { SignaturePadModal } from '../components/SignaturePadModal';
 import {
   compressImageFileToDataUrl,
   countPaidMonths,
@@ -33,7 +33,7 @@ import {
   type MemberYearPayment,
   MONTH_KEYS,
 } from '../types';
-import { getSignatureStorageKey } from './ReportsPage';
+import { clearLegacySignatureKeys, getSignatureStorageKey } from './ReportsPage';
 
 interface PhotoTransform {
   posX: number;
@@ -81,48 +81,45 @@ export function MemberProfilePage({
   onOpenLogin,
 }: MemberProfilePageProps) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const sigInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showAdjust, setShowAdjust] = useState(false);
+  const [sigModalOpen, setSigModalOpen] = useState(false);
   const [transform, setTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
 
   const posStorageKey = user?.uid ? `ditib_own_photo_pos_${user.uid}` : null;
-  const sigStorageKey = getSignatureStorageKey(currentUserKey || user?.uid || user?.email);
+  const sigOwnerKey = currentUserKey || user?.uid || user?.email;
+  const sigStorageKey = getSignatureStorageKey(sigOwnerKey);
   const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(() => {
+    clearLegacySignatureKeys(sigOwnerKey);
     try {
-      return localStorage.getItem(sigStorageKey) || null;
+      const saved = localStorage.getItem(sigStorageKey);
+      return saved && saved.startsWith('data:image/png;base64,') ? saved : null;
     } catch {
       return null;
     }
   });
 
   useEffect(() => {
+    clearLegacySignatureKeys(sigOwnerKey);
     try {
-      setSignatureDataUrl(localStorage.getItem(sigStorageKey) || null);
+      const saved = localStorage.getItem(sigStorageKey);
+      setSignatureDataUrl(saved && saved.startsWith('data:image/png;base64,') ? saved : null);
     } catch {
       setSignatureDataUrl(null);
     }
-  }, [sigStorageKey]);
+  }, [sigStorageKey, sigOwnerKey]);
 
-  const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : null;
-      if (result) {
-        setSignatureDataUrl(result);
-        try {
-          localStorage.setItem(sigStorageKey, result);
-        } catch {
-          // ignore
-        }
-      }
-    };
-    reader.readAsDataURL(file);
+  const handleSaveDrawnSignature = (url: string) => {
+    if (!url.startsWith('data:image/png;base64,')) return;
+    setSignatureDataUrl(url);
+    try {
+      clearLegacySignatureKeys(sigOwnerKey);
+      localStorage.setItem(sigStorageKey, url);
+    } catch {
+      // ignore
+    }
   };
 
   useEffect(() => {
@@ -608,20 +605,13 @@ export function MemberProfilePage({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <input
-                ref={sigInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleSignatureUpload}
-                className="hidden"
-              />
               <button
                 type="button"
-                onClick={() => sigInputRef.current?.click()}
+                onClick={() => setSigModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#14181F] bg-white border border-[#E2E5E9] hover:bg-[#F1F3F6] rounded-lg cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5" />
-                {signatureDataUrl ? (lang === 'de' ? 'Ändern' : 'Değiştir') : (lang === 'de' ? 'Hochladen' : 'İmza Yükle')}
+                <PenTool className="w-3.5 h-3.5" />
+                {signatureDataUrl ? (lang === 'de' ? 'Neu zeichnen' : 'Yeniden İmzala') : (lang === 'de' ? 'Unterschreiben' : 'İmza At')}
               </button>
               {signatureDataUrl && (
                 <button
@@ -629,6 +619,7 @@ export function MemberProfilePage({
                   onClick={() => {
                     setSignatureDataUrl(null);
                     try {
+                      clearLegacySignatureKeys(sigOwnerKey);
                       localStorage.removeItem(sigStorageKey);
                     } catch {
                       // ignore
@@ -649,6 +640,24 @@ export function MemberProfilePage({
         </div>
         )}
       </section>
+
+      <SignaturePadModal
+        open={sigModalOpen}
+        lang={lang}
+        signerName={member?.fullName || user.displayName || user.email || ''}
+        initialDataUrl={signatureDataUrl}
+        onClose={() => setSigModalOpen(false)}
+        onSave={handleSaveDrawnSignature}
+        onClear={() => {
+          setSignatureDataUrl(null);
+          try {
+            clearLegacySignatureKeys(sigOwnerKey);
+            localStorage.removeItem(sigStorageKey);
+          } catch {
+            // ignore
+          }
+        }}
+      />
     </div>
   );
 }

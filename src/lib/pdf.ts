@@ -53,10 +53,53 @@ async function fetchImageAsDataUrl(path: string): Promise<string | null> {
   }
 }
 
+let cachedLogoJpegDataUrl: string | null = null;
+
+async function flattenToJpegDataUrl(
+  dataUrl: string,
+  maxW: number,
+  maxH: number,
+  quality = 0.8,
+): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxW / Math.max(img.width, 1), maxH / Math.max(img.height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 async function getLogoDataUrl(): Promise<string | null> {
   if (cachedLogoDataUrl) return cachedLogoDataUrl;
   cachedLogoDataUrl = await fetchImageAsDataUrl('/assets/ditib-logo.png');
   return cachedLogoDataUrl;
+}
+
+async function getLogoJpegDataUrl(): Promise<string | null> {
+  if (cachedLogoJpegDataUrl) return cachedLogoJpegDataUrl;
+  const raw = await getLogoDataUrl();
+  if (!raw) return null;
+  cachedLogoJpegDataUrl = await flattenToJpegDataUrl(raw, 280, 160, 0.82);
+  return cachedLogoJpegDataUrl;
 }
 
 async function getMosqueHeaderDataUrl(): Promise<string | null> {
@@ -127,9 +170,9 @@ async function addPdfLetterhead(
   subtitle?: string,
   titleOffsetY?: number,
 ): Promise<number> {
-  const logo = await getLogoDataUrl();
+  const logo = await getLogoJpegDataUrl();
   if (logo) {
-    doc.addImage(logo, 'PNG', 15, 12, 34, 19);
+    doc.addImage(logo, sigDataUrlFormat(logo), 15, 12, 34, 19);
   }
 
   doc.setFont('helvetica', 'bold');
@@ -804,6 +847,60 @@ async function shrinkSignatureForPdf(dataUrl: string): Promise<string> {
   });
 }
 
+async function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function compositeStampAndSignatureJpeg(
+  stampDataUrl: string | null,
+  sigDataUrl: string | null,
+  quality = 0.78,
+): Promise<string | null> {
+  if (!stampDataUrl && !sigDataUrl) return null;
+  const canvasW = 460;
+  const canvasH = 252;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasW;
+  canvas.height = canvasH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvasW, canvasH);
+
+  const [stampEl, sigEl] = await Promise.all([
+    stampDataUrl ? loadImageElement(stampDataUrl) : Promise.resolve(null),
+    sigDataUrl ? loadImageElement(sigDataUrl) : Promise.resolve(null),
+  ]);
+
+  if (stampEl) {
+    const maxStamp = canvasH - 8;
+    const ratio = Math.min(maxStamp / Math.max(stampEl.width, 1), maxStamp / Math.max(stampEl.height, 1));
+    const sw = stampEl.width * ratio;
+    const sh = stampEl.height * ratio;
+    ctx.globalAlpha = 0.88;
+    ctx.drawImage(stampEl, (canvasW - sw) / 2, canvasH - sh - 2, sw, sh);
+    ctx.globalAlpha = 1;
+  }
+
+  if (sigEl) {
+    const maxSigW = canvasW * 0.88;
+    const maxSigH = canvasH * 0.62;
+    const ratio = Math.min(maxSigW / Math.max(sigEl.width, 1), maxSigH / Math.max(sigEl.height, 1));
+    const dw = sigEl.width * ratio;
+    const dh = sigEl.height * ratio;
+    ctx.drawImage(sigEl, (canvasW - dw) / 2, canvasH - dh - 10, dw, dh);
+  }
+
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
 export async function generateBeitragCertificatePdf(
   opts: BeitragCertificateOptions,
   publicConfig: PublicConfig,
@@ -825,7 +922,12 @@ export async function generateBeitragCertificatePdf(
     download = true,
   } = opts;
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
   const pageW = 210;
   const marginX = 18;
   const contentW = pageW - marginX * 2;
@@ -833,6 +935,11 @@ export async function generateBeitragCertificatePdf(
   const [stampImg] = await Promise.all([
     includeStamp ? getStampDataUrl() : Promise.resolve(null),
   ]);
+  const validSigDataUrl =
+    includeSignature && signatureDataUrl && signatureDataUrl.startsWith('data:image/png;base64,')
+      ? await shrinkSignatureForPdf(signatureDataUrl)
+      : null;
+  const combinedStampSigJpeg = await compositeStampAndSignatureJpeg(stampImg, validSigDataUrl, 0.78);
 
   // Center the "Bestätigung" section vertically between the header rule (y=36) and Hinweis footer (y=246).
   // Shift down to y=68mm for standard certificates (right beneath the requested marker line), reducing shift only if an itemized table is present.
@@ -1047,28 +1154,19 @@ export async function generateBeitragCertificatePdf(
   doc.setLineWidth(0.35);
   doc.line(rightLineX, lineY, rightLineX + sigLineW, lineY);
 
-  if (stampImg) {
-    const stampW = 31;
-    const stampH = 30.5;
-    doc.addImage(stampImg, 'PNG', rightCenterX - stampW / 2, lineY - stampH - 0.5, stampW, stampH);
-  }
-
-  if (includeSignature && signatureDataUrl) {
+  if (combinedStampSigJpeg) {
     try {
-      const compactSig = await shrinkSignatureForPdf(signatureDataUrl);
-      const sigProps = doc.getImageProperties(compactSig);
-      const maxSigW = 54;
-      const maxSigH = 18;
-      const ratio = Math.min(maxSigW / sigProps.width, maxSigH / sigProps.height);
-      const sw = sigProps.width * ratio;
-      const sh = sigProps.height * ratio;
+      const boxW = 60;
+      const boxH = 32.9;
       doc.addImage(
-        compactSig,
-        sigDataUrlFormat(compactSig),
-        rightCenterX - sw / 2,
-        lineY - sh - 1,
-        sw,
-        sh,
+        combinedStampSigJpeg,
+        'JPEG',
+        rightCenterX - boxW / 2,
+        lineY - boxH - 0.5,
+        boxW,
+        boxH,
+        undefined,
+        'FAST',
       );
     } catch {
       // ignore invalid image

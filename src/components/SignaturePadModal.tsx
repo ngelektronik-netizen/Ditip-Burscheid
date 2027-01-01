@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Eraser, PenTool, Undo2, Upload, X } from 'lucide-react';
+import { Check, Eraser, PenTool, Undo2, X } from 'lucide-react';
 import type { Language } from '../types';
 
 interface SignaturePadModalProps {
@@ -28,7 +28,6 @@ export function SignaturePadModal({
   onClear,
 }: SignaturePadModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const isDrawingRef = useRef(false);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const historyRef = useRef<string[]>([]);
@@ -37,7 +36,6 @@ export function SignaturePadModal({
   const [strokeWidth, setStrokeWidth] = useState<number>(3.2);
   const [hasInk, setHasInk] = useState<boolean>(false);
   const [canUndo, setCanUndo] = useState<boolean>(false);
-  const [uploadedPreview, setUploadedPreview] = useState<string | null>(null);
 
   const setupCanvas = useCallback((existingUrl: string | null) => {
     const canvas = canvasRef.current;
@@ -59,9 +57,8 @@ export function SignaturePadModal({
 
     historyRef.current = [];
     setCanUndo(false);
-    setUploadedPreview(null);
 
-    if (existingUrl) {
+    if (existingUrl && existingUrl.startsWith('data:image/png')) {
       const img = new Image();
       img.onload = () => {
         const currentCanvas = canvasRef.current;
@@ -121,10 +118,6 @@ export function SignaturePadModal({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (uploadedPreview) {
-      setUploadedPreview(null);
-      setupCanvas(null);
-    }
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
@@ -208,7 +201,6 @@ export function SignaturePadModal({
       const rect = canvas.getBoundingClientRect();
       ctx?.clearRect(0, 0, rect.width, rect.height);
     }
-    setUploadedPreview(null);
     setHasInk(false);
   };
 
@@ -219,22 +211,7 @@ export function SignaturePadModal({
     onClear?.();
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result || '');
-      if (!url) return;
-      setUploadedPreview(url);
-      setupCanvas(url);
-    };
-    reader.readAsDataURL(file);
-  };
-
   const exportTrimmedSignature = (): string | null => {
-    if (uploadedPreview) return uploadedPreview;
     const canvas = canvasRef.current;
     if (!canvas) return null;
     if (isCanvasBlank(canvas)) return null;
@@ -372,21 +349,6 @@ export function SignaturePadModal({
 
             {/* Utility buttons */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => uploadInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#0B2D59] bg-[#F8F9FA] border border-[#CBD5E1] rounded-lg hover:bg-[#EFF6FF] cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                {lang === 'de' ? 'Bild laden' : 'Resim Yükle'}
-              </button>
               <button
                 type="button"
                 onClick={handleUndo}
